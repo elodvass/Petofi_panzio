@@ -15,7 +15,10 @@ function errorHandler(err, req, res, next) {
         });
     }
 
-    console.error('Szerverhiba:', err);
+    res.locals.serverError = err;
+    if (!res.locals._requestLoggerActive) {
+        console.error('Szerverhiba:', err);
+    }
 
     if (err?.statusPayload) {
         return res.status(statusCode).json(err.statusPayload);

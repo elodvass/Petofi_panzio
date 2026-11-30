@@ -5,6 +5,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
 const { initDb, close } = require('./db');
 const routes = require('./routes');
+const requestLogger = require('./middlewares/requestLogger');
 const { notFoundHandler, errorHandler } = require('./middlewares/errorHandler');
 
 const app = express();
@@ -13,6 +14,7 @@ const HOST = process.env.HOST;
 
 // Globális middleware-ek
 app.set('trust proxy', 1);
+app.use(requestLogger);
 app.use(cors());
 app.use(express.json());
 
@@ -31,6 +33,7 @@ async function startServer() {
         const onListen = () => {
             const displayHost = HOST || 'localhost';
             console.log(`🚀 Szerver fut a következő címen: http://${displayHost}:${PORT}`);
+            console.log('📝 HTTP kérésnaplózás aktív – minden beérkező kérés megjelenik alább:');
         };
 
         const server = HOST

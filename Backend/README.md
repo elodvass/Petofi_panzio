@@ -9,7 +9,7 @@ Node.js, Express.js és Sequelize ORM (SQLite) alapú, rétegzett felépítésű
   - `db.js`: Sequelize adatbázis-kapcsolat az SQLite fájlhoz.
   - `models/`: **Models (ORM)** – Sequelize adatmodellek és kapcsolatok (`Felhasznalo`, `Szoba`, `Felszereles`, `SzobaFelszereles`, `Etel`, `NapiMenu`, `Foglalas`, `EtkezesiRendeles`, `index.js`).
   - `routes/`: **Router** – API útvonalak (`index.js`, `statusRoutes.js`, `authRoutes.js`, `felszerelesRoutes.js`, `szobaRoutes.js`, `etelRoutes.js`, `napiMenuRoutes.js`, `foglalasRoutes.js`).
-  - `middlewares/`: **Middleware** – Kérés-validáció (`validateAuth.js`, `validateFoglalas.js`), 404 és központi hibakezelés (`errorHandler.js`).
+  - `middlewares/`: **Middleware** – HTTP kérésnaplózás (`requestLogger.js`), kérés-validáció (`validateAuth.js`, `validateFoglalas.js`), 404 és központi hibakezelés (`errorHandler.js`).
   - `controllers/`: **Controller** – HTTP kérések/válaszok kezelése (`statusController.js`, `authController.js`, `felszerelesController.js`, `szobaController.js`, `etelController.js`, `foglalasController.js`).
   - `services/`: **Service** – Üzleti logika (`statusService.js`, `authService.js`, `felszerelesService.js`, `szobaService.js`, `etelService.js`, `foglalasService.js`).
   - `repositories/`: **Repositories** – Adatbázis-hozzáférés Sequelize-on keresztül (`statusRepository.js`, `felhasznaloRepository.js`, `felszerelesRepository.js`, `szobaRepository.js`, `etelRepository.js`, `foglalasRepository.js`).
