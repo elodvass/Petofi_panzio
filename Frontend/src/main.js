@@ -2,5 +2,8 @@ import './assets/main.css'
 
 import { createApp } from 'vue'
 import App from './App.vue'
+import { installRequestLogger } from './utils/requestLogger'
 
-createApp(App).mount('#app')
+const app = createApp(App)
+installRequestLogger(app)
+app.mount('#app')

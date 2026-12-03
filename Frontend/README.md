@@ -36,3 +36,22 @@ npm run dev
 ```sh
 npm run build
 ```
+
+## Naplózás (Böngésző → Frontend → Backend)
+
+A frontend a backenddel megegyező stílusú naplózást használ, amely egyértelműen mutatja az adatáramlást a három réteg között:
+
+- **`[BÖNGÉSZŐ -> FE]`** – a böngészőből érkező oldalkérések, kattintások, navigáció, modálok nyitása/zárása, keresés, menüválasztás, étkezés adagmódosítás és űrlapbeküldések.
+- **`[FE]`** – a frontend saját feldolgozásai: kliensoldali validációs hibák, sikeres műveletek (bejelentkezés, regisztráció, foglalás, lemondás), mentett munkamenet, valamint Vue/JS/Promise hibák.
+- **`[FE -> BE]`** – a frontend által a backend felé továbbított API kérések (`/api/*`), státuszkóddal, válaszidővel és hibaüzenettel.
+
+### Megvalósítás
+
+- **Böngészőoldali naplózó (`src/utils/requestLogger.js`)**: a `src/main.js`-ben aktiválódik, kiírja az eseményeket és API hívásokat a böngésző konzoljára, valamint a böngésző eseményeket a belső `/__frontend-log` végponton át továbbítja a frontend Vite terminálba (a backendet nem terhelve).
+- **Vite dev / preview terminálnaplózó (`plugins/requestLogger.js`)**: a `vite.config.js`-ben regisztrált plugin ANSI-színezéssel jeleníti meg a terminálban a böngészőből érkező eseményeket, oldalbetöltéseket és a backend felé menő `/api/*` proxy kéréseket.
+
+### Környezeti változók
+
+- `VITE_REQUEST_LOGGING=false` – kikapcsolja a böngészőoldali és a Vite szerveroldali naplózást.
+- `REQUEST_LOGGING=false` – kikapcsolja a Vite dev/preview szerver terminálnaplózását.
+- `VITE_REQUEST_LOGGING_ALL=true` / `REQUEST_LOGGING_ALL=true` – a belső Vite és statikus erőforrás-kéréseket is naplózza.

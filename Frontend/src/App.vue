@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue'
+import { isRequestLogged, logBrowserAction, logFrontendState } from './utils/requestLogger'
 
 // Segédfüggvény dátumokhoz (ÉÉÉÉ-HH-NN)
 const formatDateISO = (date) => {
@@ -83,6 +84,14 @@ onMounted(async () => {
   if (savedUser) {
     try {
       currentUser.value = JSON.parse(savedUser)
+      if (currentUser.value?.nev) {
+        logFrontendState(
+          'AUTH',
+          `Mentett munkamenet betöltve: ${currentUser.value.nev} (${currentUser.value.szerepkor || 'vendeg'})`,
+          'info',
+          { icon: '👤' },
+        )
+      }
     } catch (e) {
       localStorage.removeItem('petofi_user')
     }
@@ -97,14 +106,25 @@ onMounted(async () => {
 })
 
 // Szobák (+ felszerelések) és opcionálisan dátum szerinti szabad helyek lekérdezése
-const loadRoomsAndAmenities = async (withDates = false) => {
+const loadRoomsAndAmenities = async (withDates = false, triggeredByUser = false) => {
   loadingData.value = true
   dateSearchError.value = ''
+  if (triggeredByUser) {
+    if (withDates) {
+      logBrowserAction(
+        'KERESÉS',
+        `Elérhetőség ellenőrzése (${searchDates.value.erkezes || '?'} – ${searchDates.value.tavozas || '?'})`,
+      )
+    } else {
+      logBrowserAction('KERESÉS', 'Dátumszűrő törlése')
+    }
+  }
   try {
     let szobaUrl = `${API_URL}/szobak`
     if (withDates && searchDates.value.erkezes && searchDates.value.tavozas) {
       if (searchDates.value.erkezes >= searchDates.value.tavozas) {
         dateSearchError.value = 'A távozás dátumának későbbre kell esnie az érkezés dátumánál!'
+        logFrontendState('VALID', dateSearchError.value, 'warn')
         loadingData.value = false
         return
       }
@@ -133,14 +153,19 @@ const loadRoomsAndAmenities = async (withDates = false) => {
       felszerelesek.value = await felszRes.json()
     }
   } catch (err) {
-    console.warn('Backend még nem elérhető vagy hiba:', err)
+    if (!isRequestLogged(err)) {
+      console.warn('Backend még nem elérhető vagy hiba:', err)
+    }
   } finally {
     loadingData.value = false
   }
 }
 
 // Napi menü lekérdezése egy adott napra
-const loadDailyMenu = async (datum) => {
+const loadDailyMenu = async (datum, triggeredByUser = false) => {
+  if (triggeredByUser) {
+    logBrowserAction('MENÜ', `Napi menü dátum választása: ${datum}`)
+  }
   loadingDailyMenu.value = true
   try {
     const res = await fetch(`${API_URL}/napi-menu?datum=${encodeURIComponent(datum)}`)
@@ -148,7 +173,9 @@ const loadDailyMenu = async (datum) => {
       dailyMenu.value = await res.json()
     }
   } catch (err) {
-    console.warn('Napi menü lekérdezési hiba:', err)
+    if (!isRequestLogged(err)) {
+      console.warn('Napi menü lekérdezési hiba:', err)
+    }
   } finally {
     loadingDailyMenu.value = false
   }
@@ -170,7 +197,9 @@ const loadBookings = async () => {
       bookings.value = await res.json()
     }
   } catch (err) {
-    console.warn('Foglalások lekérdezési hiba:', err)
+    if (!isRequestLogged(err)) {
+      console.warn('Foglalások lekérdezési hiba:', err)
+    }
   } finally {
     loadingBookings.value = false
   }
@@ -196,7 +225,9 @@ const loadBookingMenus = async () => {
       bookingDailyMenus.value = data.napok || []
     }
   } catch (err) {
-    console.warn('Foglalási menük betöltési hiba:', err)
+    if (!isRequestLogged(err)) {
+      console.warn('Foglalási menük betöltési hiba:', err)
+    }
   } finally {
     loadingBookingMenus.value = false
   }
@@ -206,6 +237,10 @@ watch(
   () => [bookingForm.value.erkezes_datum, bookingForm.value.tavozas_datum],
   () => {
     if (showBookingModal.value) {
+      logBrowserAction(
+        'FOGLALÁS',
+        `Foglalási időszak módosítva: ${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum}`,
+      )
       mealQuantities.value = {}
       loadBookingMenus()
     }
@@ -247,6 +282,41 @@ const changeMealQty = (dayMenu, etel, delta) => {
   } else {
     mealQuantities.value[key] = next
   }
+
+  logBrowserAction(
+    'ÉTKEZÉS',
+    `${dayMenu.datum} – ${etel.nev} (${etel.kategoria}): ${current} -> ${next} adag`,
+  )
+}
+
+// Modál ablakok kezelése naplózással
+const openAuthModal = (mode) => {
+  authMode.value = mode
+  authError.value = ''
+  authSuccess.value = ''
+  showAuthModal.value = true
+  logBrowserAction(
+    'UI',
+    mode === 'register' ? 'Regisztráció ablak megnyitása' : 'Bejelentkezés ablak megnyitása',
+  )
+}
+
+const switchAuthMode = (mode) => {
+  if (authMode.value === mode) return
+  authMode.value = mode
+  authError.value = ''
+  authSuccess.value = ''
+  logBrowserAction('UI', `Fülváltás: ${mode === 'register' ? 'Vendég Regisztráció' : 'Bejelentkezés'}`)
+}
+
+const closeAuthModal = () => {
+  showAuthModal.value = false
+  logBrowserAction('UI', 'Bejelentkezés / regisztráció ablak bezárása')
+}
+
+const closeBookingModal = () => {
+  showBookingModal.value = false
+  logBrowserAction('UI', 'Foglalási ablak bezárása')
 }
 
 // Bejelentkezés
@@ -254,6 +324,7 @@ const handleLogin = async () => {
   authError.value = ''
   authSuccess.value = ''
   authLoading.value = true
+  logBrowserAction('AUTH', `Bejelentkezés beküldése (${loginForm.value.email})`)
 
   try {
     const res = await fetch(`${API_URL}/auth/login`, {
@@ -270,6 +341,7 @@ const handleLogin = async () => {
     currentUser.value = data.user
     localStorage.setItem('petofi_user', JSON.stringify(data.user))
     authSuccess.value = `Sikeres bejelentkezés! Üdv, ${data.user.nev}!`
+    logFrontendState('AUTH', `Sikeres bejelentkezés: ${data.user.nev} (${data.user.szerepkor})`, 'success')
     await loadBookings()
 
     setTimeout(() => {
@@ -289,6 +361,10 @@ const handleRegister = async () => {
   authError.value = ''
   authSuccess.value = ''
   authLoading.value = true
+  logBrowserAction(
+    'AUTH',
+    `Vendég regisztráció beküldése (${registerForm.value.nev} <${registerForm.value.email}>)`,
+  )
 
   try {
     const res = await fetch(`${API_URL}/auth/register`, {
@@ -305,6 +381,7 @@ const handleRegister = async () => {
     currentUser.value = data.user
     localStorage.setItem('petofi_user', JSON.stringify(data.user))
     authSuccess.value = `Sikeres regisztráció! Üdvözlünk vendégünkként, ${data.user.nev}!`
+    logFrontendState('AUTH', `Sikeres regisztráció: ${data.user.nev} (${data.user.szerepkor})`, 'success')
     await loadBookings()
 
     setTimeout(() => {
@@ -321,9 +398,14 @@ const handleRegister = async () => {
 
 // Kijelentkezés
 const handleLogout = () => {
+  const user = currentUser.value
   currentUser.value = null
   bookings.value = []
   localStorage.removeItem('petofi_user')
+  logBrowserAction(
+    'AUTH',
+    user ? `Kijelentkezés: ${user.nev} (${user.szerepkor})` : 'Kijelentkezés',
+  )
 }
 
 // Szerepkör címke szövege és színe
@@ -342,6 +424,11 @@ const onBookRoom = async (szoba) => {
     authMode.value = 'login'
     showAuthModal.value = true
     authError.value = 'A foglaláshoz kérjük, először jelentkezz be!'
+    logBrowserAction(
+      'FOGLALÁS',
+      `${szoba.szobaszam}. szoba foglalása kattintás -> bejelentkezés szükséges`,
+      { level: 'warn', icon: '🔒' },
+    )
     return
   }
 
@@ -355,6 +442,10 @@ const onBookRoom = async (szoba) => {
     vendegek_szama: Math.min(2, szoba.ferohely)
   }
   showBookingModal.value = true
+  logBrowserAction(
+    'FOGLALÁS',
+    `${szoba.szobaszam}. szoba foglalási ablak megnyitása (${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum})`,
+  )
   await loadBookingMenus()
 }
 
@@ -366,6 +457,7 @@ const submitBooking = async () => {
 
   if (bookingForm.value.erkezes_datum >= bookingForm.value.tavozas_datum) {
     bookingError.value = 'A távozás dátumának későbbre kell esnie az érkezés dátumánál!'
+    logFrontendState('VALID', `Foglalás elutasítva: ${bookingError.value}`, 'warn')
     return
   }
 
@@ -379,6 +471,11 @@ const submitBooking = async () => {
         adag
       }
     })
+
+  logBrowserAction(
+    'FOGLALÁS',
+    `Foglalás beküldése: ${selectedRoom.value.szobaszam}. szoba (${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum}, ${bookingForm.value.vendegek_szama} fő, ${etkezesek.length} étkezés)`,
+  )
 
   bookingSubmitting.value = true
   try {
@@ -401,6 +498,11 @@ const submitBooking = async () => {
     }
 
     bookingSuccess.value = `Sikeres foglalás a(z) ${selectedRoom.value.szobaszam}. szobára (${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum})!`
+    logFrontendState(
+      'FOGLALÁS',
+      `Sikeres foglalás rögzítve: ${selectedRoom.value.szobaszam}. szoba (${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum})`,
+      'success',
+    )
     bookingNotice.value = bookingSuccess.value
     setTimeout(() => { bookingNotice.value = '' }, 5000)
 
@@ -422,6 +524,7 @@ const submitBooking = async () => {
 
 // Foglalás lemondása
 const cancelBooking = async (bookingId) => {
+  logBrowserAction('FOGLALÁS', `Foglalás lemondása (#${bookingId})`)
   try {
     const res = await fetch(`${API_URL}/foglalasok/${bookingId}/statusz`, {
       method: 'PATCH',
@@ -429,13 +532,16 @@ const cancelBooking = async (bookingId) => {
       body: JSON.stringify({ statusz: 'lemondva' })
     })
     if (res.ok) {
+      logFrontendState('FOGLALÁS', `Foglalás lemondva (#${bookingId})`, 'success')
       await Promise.all([
         loadBookings(),
         loadRoomsAndAmenities(dateFilterActive.value)
       ])
     }
   } catch (err) {
-    console.warn('Lemondási hiba:', err)
+    if (!isRequestLogged(err)) {
+      console.warn('Lemondási hiba:', err)
+    }
   }
 }
 
@@ -478,7 +584,7 @@ const bookingStatusLabel = (statusz) => {
             <button @click="handleLogout" class="btn btn-outline btn-sm">Kijelentkezés</button>
           </template>
           <template v-else>
-            <button @click="() => { authMode = 'login'; authError = ''; showAuthModal = true }" class="btn btn-primary">
+            <button @click="openAuthModal('login')" class="btn btn-primary">
               Bejelentkezés
             </button>
           </template>
@@ -501,7 +607,7 @@ const bookingStatusLabel = (statusz) => {
         </p>
         <div class="hero-buttons">
           <a href="#szobak" class="btn btn-primary btn-lg">Szobák megtekintése</a>
-          <button v-if="!currentUser" @click="() => { authMode = 'register'; authError = ''; showAuthModal = true }" class="btn btn-secondary btn-lg">
+          <button v-if="!currentUser" @click="openAuthModal('register')" class="btn btn-secondary btn-lg">
             Vendég regisztráció
           </button>
         </div>
@@ -552,10 +658,10 @@ const bookingStatusLabel = (statusz) => {
           <input id="search-tavozas" v-model="searchDates.tavozas" type="date" :min="searchDates.erkezes || todayISO" />
         </div>
         <div class="date-actions">
-          <button @click="loadRoomsAndAmenities(true)" class="btn btn-primary">
+          <button @click="loadRoomsAndAmenities(true, true)" class="btn btn-primary">
             Elérhetőség ellenőrzése
           </button>
-          <button v-if="dateFilterActive" @click="loadRoomsAndAmenities(false)" class="btn btn-outline">
+          <button v-if="dateFilterActive" @click="loadRoomsAndAmenities(false, true)" class="btn btn-outline">
             Szűrő törlése
           </button>
         </div>
@@ -638,7 +744,7 @@ const bookingStatusLabel = (statusz) => {
           id="menu-date-picker"
           v-model="selectedMenuDate"
           type="date"
-          @change="loadDailyMenu(selectedMenuDate)"
+          @change="loadDailyMenu(selectedMenuDate, true)"
         />
       </div>
 
@@ -784,9 +890,9 @@ const bookingStatusLabel = (statusz) => {
     </footer>
 
     <!-- Szobafoglalás + Étkezés Választó Modal -->
-    <div v-if="showBookingModal && selectedRoom" class="modal-overlay" @click.self="showBookingModal = false">
+    <div v-if="showBookingModal && selectedRoom" class="modal-overlay" @click.self="closeBookingModal">
       <div class="modal-card modal-card-wide">
-        <button class="modal-close" @click="showBookingModal = false">×</button>
+        <button class="modal-close" @click="closeBookingModal">×</button>
 
         <h3 class="booking-modal-title">
           {{ selectedRoom.szobaszam }}. szoba foglalása
@@ -885,21 +991,21 @@ const bookingStatusLabel = (statusz) => {
     </div>
 
     <!-- Bejelentkezés / Regisztráció Modal Felugró Ablak -->
-    <div v-if="showAuthModal" class="modal-overlay" @click.self="showAuthModal = false">
+    <div v-if="showAuthModal" class="modal-overlay" @click.self="closeAuthModal">
       <div class="modal-card">
-        <button class="modal-close" @click="showAuthModal = false">×</button>
+        <button class="modal-close" @click="closeAuthModal">×</button>
 
         <!-- Fül választó -->
         <div class="auth-tabs">
           <button
             :class="{ active: authMode === 'login' }"
-            @click="() => { authMode = 'login'; authError = ''; authSuccess = '' }"
+            @click="switchAuthMode('login')"
           >
             Bejelentkezés
           </button>
           <button
             :class="{ active: authMode === 'register' }"
-            @click="() => { authMode = 'register'; authError = ''; authSuccess = '' }"
+            @click="switchAuthMode('register')"
           >
             Vendég Regisztráció
           </button>
