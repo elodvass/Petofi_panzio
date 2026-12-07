@@ -256,6 +256,24 @@ async function ensureSchemaAndSeed() {
         }
     }
 
+    // 9. SQLite AUTOINCREMENT számlálók szinkronizálása az aktuális MAX(id) értékekhez
+    const sequencedTables = [
+        'felhasznalok',
+        'szobak',
+        'felszerelesek',
+        'etelek',
+        'napi_menuk',
+        'foglalasok',
+        'etkezesi_rendelesek'
+    ];
+    for (const table of sequencedTables) {
+        await sequelize
+            .query(
+                `UPDATE sqlite_sequence SET seq = (SELECT COALESCE(MAX(id), 0) FROM ${table}) WHERE name = '${table}'`
+            )
+            .catch(() => {});
+    }
+
     console.log('✅ SQLite adatbázis séma és mintaadatok sikeresen frissítve Sequelize-szal!');
 }
 
