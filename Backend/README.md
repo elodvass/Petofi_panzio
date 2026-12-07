@@ -8,11 +8,11 @@ Node.js, Express.js és Sequelize ORM (SQLite) alapú, rétegzett felépítésű
   - `server.js`: Belépési pont, Express alkalmazás, globális middleware-ek és szerverindítás.
   - `db.js`: Sequelize adatbázis-kapcsolat az SQLite fájlhoz.
   - `models/`: **Models (ORM)** – Sequelize adatmodellek és kapcsolatok (`Felhasznalo`, `Szoba`, `Felszereles`, `SzobaFelszereles`, `Etel`, `NapiMenu`, `Foglalas`, `EtkezesiRendeles`, `index.js`).
-  - `routes/`: **Router** – API útvonalak (`index.js`, `statusRoutes.js`, `authRoutes.js`, `felszerelesRoutes.js`, `szobaRoutes.js`, `etelRoutes.js`, `napiMenuRoutes.js`, `foglalasRoutes.js`).
-  - `middlewares/`: **Middleware** – HTTP kérésnaplózás (`requestLogger.js`), kérés-validáció (`validateAuth.js`, `validateFoglalas.js`), 404 és központi hibakezelés (`errorHandler.js`).
-  - `controllers/`: **Controller** – HTTP kérések/válaszok kezelése (`statusController.js`, `authController.js`, `felszerelesController.js`, `szobaController.js`, `etelController.js`, `foglalasController.js`).
-  - `services/`: **Service** – Üzleti logika (`statusService.js`, `authService.js`, `felszerelesService.js`, `szobaService.js`, `etelService.js`, `foglalasService.js`).
-  - `repositories/`: **Repositories** – Adatbázis-hozzáférés Sequelize-on keresztül (`statusRepository.js`, `felhasznaloRepository.js`, `felszerelesRepository.js`, `szobaRepository.js`, `etelRepository.js`, `foglalasRepository.js`).
+  - `routes/`: **Router** – API útvonalak (`index.js`, `statusRoutes.js`, `authRoutes.js`, `felhasznaloRoutes.js`, `felszerelesRoutes.js`, `szobaRoutes.js`, `etelRoutes.js`, `napiMenuRoutes.js`, `foglalasRoutes.js`, `etkezesiRendelesRoutes.js`, `kimutatasRoutes.js`).
+  - `middlewares/`: **Middleware** – HTTP kérésnaplózás (`requestLogger.js`), kérés-validáció (`validateAuth.js`, `validateSzoba.js`, `validateEtel.js`, `validateFoglalas.js`), 404 és központi hibakezelés (`errorHandler.js`).
+  - `controllers/`: **Controller** – HTTP kérések/válaszok kezelése (`statusController.js`, `authController.js`, `felhasznaloController.js`, `felszerelesController.js`, `szobaController.js`, `etelController.js`, `foglalasController.js`, `etkezesiRendelesController.js`, `kimutatasController.js`).
+  - `services/`: **Service** – Üzleti logika (`statusService.js`, `authService.js`, `felhasznaloService.js`, `felszerelesService.js`, `szobaService.js`, `etelService.js`, `foglalasService.js`, `etkezesiRendelesService.js`, `kimutatasService.js`).
+  - `repositories/`: **Repositories** – Adatbázis-hozzáférés Sequelize-on keresztül (`statusRepository.js`, `felhasznaloRepository.js`, `felszerelesRepository.js`, `szobaRepository.js`, `etelRepository.js`, `foglalasRepository.js`, `etkezesiRendelesRepository.js`).
   - `seeders/`: `seed.js` – Sequelize alapú sémafrissítés és mintaadat-feltöltés (külön `.sql` fájl nélkül).
 - `database/`
   - `petofi_panzio.sqlite`: SQLite adatbázisfájl mind a 8 táblával és mintaadatokkal.
@@ -32,12 +32,15 @@ Node.js, Express.js és Sequelize ORM (SQLite) alapú, rétegzett felépítésű
 ## Főbb API végpontok
 
 - `GET /api/status` – Adatbázis és Sequelize kapcsolat ellenőrzése
-- `POST /api/auth/register`, `POST /api/auth/login` – Regisztráció és bejelentkezés
+- `POST /api/auth/register`, `POST /api/auth/login` – Regisztráció és bejelentkezés (vendég, dolgozó, admin)
+- `GET /api/felhasznalok`, `GET /api/felhasznalok/:id`, `PATCH /api/felhasznalok/:id/szerepkor`, `DELETE /api/felhasznalok/:id` – Felhasználók kezelése és törlése (Admin)
 - `GET /api/felszerelesek` – Felszerelések listázása
-- `GET /api/szobak` – Szobák listázása felszerelésekkel; opcionálisan `?erkezes=ÉÉÉÉ-HH-NN&tavozas=ÉÉÉÉ-HH-NN` (és `&csak_szabad=true`) pontos dátumszűréssel
-- `GET /api/etelek` – Összes étel opciókkal
-- `GET /api/napi-menu?datum=ÉÉÉÉ-HH-NN` vagy `?erkezes=...&tavozas=...` – Napi fix reggeli, A/B ebéd és fix vacsora
+- `GET /api/szobak`, `GET /api/szobak/:id`, `POST /api/szobak`, `PUT /api/szobak/:id`, `PATCH /api/szobak/:id/allapot`, `DELETE /api/szobak/:id` – Szobák lekérdezése (`?erkezes=...&tavozas=...&csak_szabad=true`, `?allapot=...`), takarítási állapot módosítása (Dolgozó) és szoba CRUD (Admin)
+- `GET /api/etelek`, `GET /api/etelek/:id`, `POST /api/etelek`, `PUT /api/etelek/:id`, `DELETE /api/etelek/:id` – Étlap lekérdezése és szerkesztése (Admin)
+- `GET /api/napi-menu`, `PUT /api/napi-menu`, `POST /api/napi-menu`, `DELETE /api/napi-menu?datum=...` – Napi menü lekérdezése és beállítása (Admin)
 - `GET /api/foglalasok`, `GET /api/foglalasok/:id`, `POST /api/foglalasok`, `PATCH /api/foglalasok/:id/statusz`, `DELETE /api/foglalasok/:id` – Foglalások és étkezési rendelések kezelése
+- `GET /api/etkezesi-rendelesek`, `GET /api/etkezesi-rendelesek/napi`, `GET /api/etkezesi-rendelesek/szobak-szerint`, `PATCH /api/etkezesi-rendelesek/:id/statusz` – Konyhai napi étkezési igények, szobánkénti adagösszesítő és ételállapot (`keszuloben` / `elkeszult` / `kiadva`) kezelése (Dolgozó / Admin)
+- `GET /api/kimutatasok` – Statisztikák és bevételi/kihasználtsági kimutatások (`?mettol=...&meddig=...`) (Admin)
 
 ## Telepítés és Futtatás
 

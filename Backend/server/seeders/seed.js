@@ -1,12 +1,37 @@
 const { DataTypes } = require('sequelize');
 const {
     sequelize,
+    Felhasznalo,
     Szoba,
     Felszereles,
     SzobaFelszereles,
     Etel,
-    NapiMenu
+    NapiMenu,
+    Foglalas,
+    EtkezesiRendeles
 } = require('../models');
+const { hashPassword } = require('../services/authService');
+
+const ALAP_FELHASZNALOK = [
+    {
+        nev: 'Adminisztrátor',
+        email: 'admin@petofi.hu',
+        jelszo: 'admin123',
+        szerepkor: 'admin'
+    },
+    {
+        nev: 'Konyhai Dolgozó',
+        email: 'dolgozo@petofi.hu',
+        jelszo: 'dolgozo123',
+        szerepkor: 'dolgozo'
+    },
+    {
+        nev: 'Minta Vendég',
+        email: 'vendeg@petofi.hu',
+        jelszo: 'vendeg123',
+        szerepkor: 'vendeg'
+    }
+];
 
 const ALAP_FELSZERELESEK = [
     'Wi-Fi',
@@ -82,6 +107,19 @@ async function ensureSchemaAndSeed() {
     await SzobaFelszereles.sync();
     await NapiMenu.sync();
 
+    // 2/b. Teszt fiókok (admin, dolgozó, vendég) biztosítása meglévő fiókok felülírása nélkül
+    for (const acc of ALAP_FELHASZNALOK) {
+        await Felhasznalo.findOrCreate({
+            where: { email: acc.email },
+            defaults: {
+                nev: acc.nev,
+                email: acc.email,
+                jelszo: hashPassword(acc.jelszo),
+                szerepkor: acc.szerepkor
+            }
+        });
+    }
+
     // 3. Meglévő ételek opcióinak pontos beállítása (reggeli/vacsora = fix, ebéd = A vagy B)
     const existingFoods = await Etel.findAll({ order: [['id', 'ASC']] });
     let ebedIndex = 0;
@@ -151,7 +189,7 @@ async function ensureSchemaAndSeed() {
     const startDate = new Date();
     startDate.setHours(0, 0, 0, 0);
 
-    for (let offset = 0; offset < 14; offset += 1) {
+    for (let offset = 0; offset < 21; offset += 1) {
         const current = new Date(startDate);
         current.setDate(startDate.getDate() + offset);
         const datum = formatDateISO(current);
@@ -178,6 +216,43 @@ async function ensureSchemaAndSeed() {
                     etel_id: slot.etel.id
                 }
             });
+        }
+    }
+
+    // 8. Minta foglalás + napi étkezési rendelések létrehozása, ha még nincs egyetlen foglalás sem
+    const existingBookingCount = await Foglalas.count();
+    if (existingBookingCount === 0) {
+        const sampleGuest = await Felhasznalo.findOne({ where: { email: 'vendeg@petofi.hu' } });
+        const room101 = await Szoba.findOne({ where: { szobaszam: '101' } });
+        const todayStr = formatDateISO(startDate);
+        const depDate = new Date(startDate);
+        depDate.setDate(startDate.getDate() + 2);
+        const departureStr = formatDateISO(depDate);
+
+        if (sampleGuest && room101) {
+            const booking = await Foglalas.create({
+                felhasznalo_id: sampleGuest.id,
+                szoba_id: room101.id,
+                erkezes_datum: todayStr,
+                tavozas_datum: departureStr,
+                vendegek_szama: 2,
+                statusz: 'megerositve'
+            });
+
+            const todayMenus = await NapiMenu.findAll({ where: { datum: todayStr } });
+            const mealOrders = todayMenus
+                .filter((m) => !(m.kategoria === 'ebed' && m.opcio === 'B'))
+                .map((m) => ({
+                    foglalas_id: booking.id,
+                    datum: todayStr,
+                    etel_id: m.etel_id,
+                    adag: 2,
+                    statusz: 'keszuloben'
+                }));
+
+            if (mealOrders.length > 0) {
+                await EtkezesiRendeles.bulkCreate(mealOrders);
+            }
         }
     }
 
