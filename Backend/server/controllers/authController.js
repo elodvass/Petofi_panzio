@@ -2,10 +2,11 @@ const authService = require('../services/authService');
 
 async function register(req, res, next) {
     try {
-        const user = await authService.registerGuest(req.body);
+        const { user, token } = await authService.registerGuest(req.body);
         res.status(201).json({
             message: 'Sikeres regisztráció!',
-            user
+            user,
+            token
         });
     } catch (error) {
         if (!error.statusCode) {
@@ -17,10 +18,11 @@ async function register(req, res, next) {
 
 async function login(req, res, next) {
     try {
-        const user = await authService.loginUser(req.body);
+        const { user, token } = await authService.loginUser(req.body);
         res.json({
             message: 'Sikeres bejelentkezés!',
-            user
+            user,
+            token
         });
     } catch (error) {
         if (!error.statusCode) {

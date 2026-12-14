@@ -1,6 +1,10 @@
 const ENGEDELYEZETT_STATUSZOK = ['fuggoben', 'megerositve', 'lemondva'];
 
 function validateCreateFoglalas(req, res, next) {
+    if (req.body && typeof req.body === 'object' && req.body.felhasznalo_id === undefined && req.user?.id) {
+        req.body.felhasznalo_id = req.user.id;
+    }
+
     const {
         felhasznalo_id,
         szoba_id,

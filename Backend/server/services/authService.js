@@ -1,10 +1,57 @@
 const crypto = require('crypto');
 const felhasznaloRepository = require('../repositories/felhasznaloRepository');
 
+const AUTH_TOKEN_SECRET = process.env.AUTH_SECRET || 'petofi-panzio-auth-secret-2026';
+
 function createServiceError(message, statusCode) {
     const error = new Error(message);
     error.statusCode = statusCode;
     return error;
+}
+
+function createAuthToken(user) {
+    const payload = Buffer.from(
+        JSON.stringify({
+            id: user.id,
+            email: user.email,
+            szerepkor: user.szerepkor,
+            iat: Date.now()
+        }),
+        'utf8'
+    ).toString('base64url');
+    const signature = crypto
+        .createHmac('sha256', AUTH_TOKEN_SECRET)
+        .update(payload)
+        .digest('base64url');
+    return `${payload}.${signature}`;
+}
+
+function verifyAuthToken(token) {
+    if (!token || typeof token !== 'string' || !token.includes('.')) {
+        return null;
+    }
+    const parts = token.split('.');
+    if (parts.length !== 2) {
+        return null;
+    }
+    const [payload, signature] = parts;
+    const expectedSig = crypto
+        .createHmac('sha256', AUTH_TOKEN_SECRET)
+        .update(payload)
+        .digest('base64url');
+
+    const sigBuf = Buffer.from(signature);
+    const expBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+        return null;
+    }
+
+    try {
+        const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+        return parsed && Number.isInteger(Number(parsed.id)) ? parsed : null;
+    } catch {
+        return null;
+    }
 }
 
 function hashPassword(password) {
@@ -56,7 +103,11 @@ async function registerGuest({ nev, email, jelszo }) {
             szerepkor: 'vendeg'
         });
 
-        return toPublicUser(newUser);
+        const publicUser = toPublicUser(newUser);
+        return {
+            user: publicUser,
+            token: createAuthToken(publicUser)
+        };
     } catch (error) {
         if (error.name === 'SequelizeUniqueConstraintError') {
             throw createServiceError('Ezzel az email címmel már regisztráltak!', 409);
@@ -78,12 +129,19 @@ async function loginUser({ email, jelszo }) {
         throw createServiceError('Hibás email cím vagy jelszó!', 401);
     }
 
-    return toPublicUser(user);
+    const publicUser = toPublicUser(user);
+    return {
+        user: publicUser,
+        token: createAuthToken(publicUser)
+    };
 }
 
 module.exports = {
     hashPassword,
     verifyPassword,
+    createAuthToken,
+    verifyAuthToken,
+    toPublicUser,
     registerGuest,
     loginUser
 };

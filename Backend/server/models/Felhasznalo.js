@@ -23,11 +23,11 @@ module.exports = (sequelize) => {
                 allowNull: false
             },
             szerepkor: {
-                type: DataTypes.ENUM('vendeg', 'dolgozo', 'admin'),
+                type: DataTypes.ENUM('vendeg', 'konyhas', 'takarito', 'admin'),
                 allowNull: false,
                 defaultValue: 'vendeg',
                 validate: {
-                    isIn: [['vendeg', 'dolgozo', 'admin']]
+                    isIn: [['vendeg', 'konyhas', 'takarito', 'admin']]
                 }
             }
         },

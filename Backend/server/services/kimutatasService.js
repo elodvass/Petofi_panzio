@@ -65,7 +65,7 @@ async function getReports({ mettol, meddig } = {}) {
         })
     ]);
 
-    const felhasznalokSzerepkorSzerint = { vendeg: 0, dolgozo: 0, admin: 0 };
+    const felhasznalokSzerepkorSzerint = { vendeg: 0, konyhas: 0, takarito: 0, admin: 0 };
     for (const u of users) {
         if (felhasznalokSzerepkorSzerint[u.szerepkor] !== undefined) {
             felhasznalokSzerepkorSzerint[u.szerepkor] += 1;

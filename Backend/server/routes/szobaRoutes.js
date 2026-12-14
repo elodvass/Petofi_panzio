@@ -1,5 +1,6 @@
 const express = require('express');
 const szobaController = require('../controllers/szobaController');
+const { authorizeRoles } = require('../middlewares/authorizeRoles');
 const {
     validateCreateSzoba,
     validateUpdateSzoba,
@@ -10,9 +11,9 @@ const router = express.Router();
 
 router.get('/', szobaController.getAll);
 router.get('/:id', szobaController.getById);
-router.post('/', validateCreateSzoba, szobaController.create);
-router.put('/:id', validateUpdateSzoba, szobaController.update);
-router.patch('/:id/allapot', validateSzobaAllapot, szobaController.updateStatus);
-router.delete('/:id', szobaController.remove);
+router.post('/', authorizeRoles('admin'), validateCreateSzoba, szobaController.create);
+router.put('/:id', authorizeRoles('admin'), validateUpdateSzoba, szobaController.update);
+router.patch('/:id/allapot', authorizeRoles('takarito', 'admin'), validateSzobaAllapot, szobaController.updateStatus);
+router.delete('/:id', authorizeRoles('admin'), szobaController.remove);
 
 module.exports = router;

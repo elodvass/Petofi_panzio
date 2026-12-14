@@ -9,6 +9,8 @@ const etelRoutes = require('./etelRoutes');
 const napiMenuRoutes = require('./napiMenuRoutes');
 const foglalasRoutes = require('./foglalasRoutes');
 const etkezesiRendelesRoutes = require('./etkezesiRendelesRoutes');
+const konyhaRoutes = require('./konyhaRoutes');
+const takaritasRoutes = require('./takaritasRoutes');
 const kimutatasRoutes = require('./kimutatasRoutes');
 
 const router = express.Router();
@@ -26,6 +28,8 @@ router.use('/api/etelek', etelRoutes);
 router.use('/api/napi-menu', napiMenuRoutes);
 router.use('/api/foglalasok', foglalasRoutes);
 router.use('/api/etkezesi-rendelesek', etkezesiRendelesRoutes);
+router.use('/api/konyha', konyhaRoutes);
+router.use('/api/takaritas', takaritasRoutes);
 router.use('/api/kimutatasok', kimutatasRoutes);
 
 module.exports = router;

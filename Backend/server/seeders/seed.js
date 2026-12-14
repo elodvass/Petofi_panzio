@@ -20,10 +20,16 @@ const ALAP_FELHASZNALOK = [
         szerepkor: 'admin'
     },
     {
-        nev: 'Konyhai Dolgozó',
-        email: 'dolgozo@petofi.hu',
-        jelszo: 'dolgozo123',
-        szerepkor: 'dolgozo'
+        nev: 'Konyhás Munkatárs',
+        email: 'konyhas@petofi.hu',
+        jelszo: 'konyhas123',
+        szerepkor: 'konyhas'
+    },
+    {
+        nev: 'Takarító Munkatárs',
+        email: 'takarito@petofi.hu',
+        jelszo: 'takarito123',
+        szerepkor: 'takarito'
     },
     {
         nev: 'Minta Vendég',
@@ -107,7 +113,82 @@ async function ensureSchemaAndSeed() {
     await SzobaFelszereles.sync();
     await NapiMenu.sync();
 
-    // 2/b. Teszt fiókok (admin, dolgozó, vendég) biztosítása meglévő fiókok felülírása nélkül
+    // 2/a. Felhasznalok tábla CHECK megszorításának migrációja ('dolgozo' -> 'konyhas', 'takarito')
+    // Egyetlen dedikált SQLite kapcsolaton futtatjuk kikapcsolt foreign_keys mellett,
+    // hogy a foglalasok ON DELETE CASCADE szabálya ne törölje a meglévő foglalásokat.
+    const [felhasznalokMaster] = await sequelize.query(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'felhasznalok'"
+    );
+    const felhasznalokSql = felhasznalokMaster?.[0]?.sql || '';
+    if (
+        felhasznalokSql &&
+        (!felhasznalokSql.includes("'konyhas'") ||
+            !felhasznalokSql.includes("'takarito'") ||
+            felhasznalokSql.includes("'dolgozo'"))
+    ) {
+        const rawConn = await sequelize.connectionManager.getConnection({ type: 'write' });
+        const runRaw = (sql) =>
+            new Promise((resolve, reject) => {
+                rawConn.run(sql, (err) => (err ? reject(err) : resolve()));
+            });
+
+        try {
+            await runRaw('PRAGMA foreign_keys = OFF;');
+            await runRaw('BEGIN TRANSACTION;');
+            try {
+                await runRaw('DROP TABLE IF EXISTS felhasznalok_new;');
+                await runRaw(`
+                    CREATE TABLE felhasznalok_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        nev TEXT NOT NULL,
+                        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                        jelszo TEXT NOT NULL,
+                        szerepkor TEXT NOT NULL DEFAULT 'vendeg' CHECK (szerepkor IN ('vendeg', 'konyhas', 'takarito', 'admin')),
+                        letrehozva DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                `);
+                await runRaw(`
+                    INSERT INTO felhasznalok_new (id, nev, email, jelszo, szerepkor, letrehozva)
+                    SELECT
+                        id,
+                        nev,
+                        email,
+                        jelszo,
+                        CASE
+                            WHEN szerepkor = 'dolgozo' THEN 'konyhas'
+                            WHEN szerepkor IN ('vendeg', 'konyhas', 'takarito', 'admin') THEN szerepkor
+                            ELSE 'vendeg'
+                        END,
+                        letrehozva
+                    FROM felhasznalok;
+                `);
+                await runRaw('DROP TABLE felhasznalok;');
+                await runRaw('ALTER TABLE felhasznalok_new RENAME TO felhasznalok;');
+                await runRaw('COMMIT;');
+            } catch (migrationErr) {
+                await runRaw('ROLLBACK;').catch(() => {});
+                throw migrationErr;
+            } finally {
+                await runRaw('PRAGMA foreign_keys = ON;');
+            }
+        } finally {
+            sequelize.connectionManager.releaseConnection(rawConn);
+        }
+    }
+
+    // Korábbi 'dolgozo@petofi.hu' alap tesztfiók átalakítása 'konyhas@petofi.hu'-ra (ha még nincs konyhas@petofi.hu)
+    const legacyStaff = await Felhasznalo.findOne({ where: { email: 'dolgozo@petofi.hu' } });
+    const existingKitchen = await Felhasznalo.findOne({ where: { email: 'konyhas@petofi.hu' } });
+    if (legacyStaff && !existingKitchen) {
+        await legacyStaff.update({
+            nev: 'Konyhás Munkatárs',
+            email: 'konyhas@petofi.hu',
+            jelszo: hashPassword('konyhas123'),
+            szerepkor: 'konyhas'
+        });
+    }
+
+    // 2/b. Teszt fiókok (admin, konyhás, takarító, vendég) biztosítása meglévő fiókok felülírása nélkül
     for (const acc of ALAP_FELHASZNALOK) {
         await Felhasznalo.findOrCreate({
             where: { email: acc.email },

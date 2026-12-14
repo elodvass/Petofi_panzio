@@ -70,6 +70,12 @@ async function getDailyMenu(req, res, next) {
     try {
         const { datum, erkezes, tavozas } = req.query;
 
+        if ((erkezes && !tavozas) || (!erkezes && tavozas)) {
+            return res.status(400).json({
+                message: 'Az időszaki napi menü lekérdezéséhez az erkezes és tavozas dátumot együtt add meg!'
+            });
+        }
+
         if (erkezes && tavozas) {
             const napok = await etelService.getDailyMenusForRange(erkezes, tavozas);
             return res.json({

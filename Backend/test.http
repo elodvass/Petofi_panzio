@@ -1,16 +1,20 @@
 # =============================================================================
 # PETŐFI PANZIÓ – REST API TESZTGYŰJTEMÉNY (docs/user_story.md alapján)
 # =============================================================================
-# Felépítés a docs/user_story.md pontjai szerint:
+# Felépítés a frissített docs/user_story.md 4 szerepköre szerint:
 #   0. Rendszer / technikai ellenőrző végpontok
-#   1. VENDÉG – PROFIL (1–6. pont + Jogosultsági táblázat 1–4. sor)
-#   2. DOLGOZÓ – PROFIL (1–6. pont + Jogosultsági táblázat 5–7. sor)
-#   3. ADMIN – PROFIL   (1–6. pont + Jogosultsági táblázat 8–11. sor)
+#   1. VENDÉG – PROFIL    (1–7. pont + Jogosultsági táblázat 1–5. sor)
+#   2. KONYHÁS – PROFIL   (1–5. pont + Jogosultsági táblázat 6–8. sor + 403 tiltások)
+#   3. TAKARÍTÓ – PROFIL  (1–5. pont + Jogosultsági táblázat 9–10. sor + 403 tiltások)
+#   4. ADMIN – PROFIL     (1–7. pont + Jogosultsági táblázat 11–15. sor)
 #
-# Tipp: A létrehozó kérések által kapott új azonosítók (alap seed után:
-# @UJ_VENDEG_ID = 7, @UJ_FOGLALAS_ID = 2, @UJ_SZOBA_ID = 4, @UJ_ETEL_ID = 9)
-# a fájl tetején egyszerű változóként szerepelnek. Újratesztelés előtt az
-# `npm run seed` visszaállítja a számlálókat az alapállapotra.
+# Hitelesítés: A védett végpontok elfogadják a bejelentkezéskor kapott
+# `Authorization: Bearer <token>`, az `X-User-Id` vagy az `X-User-Email` fejlécet.
+# A kényelmes REST Client teszteléshez alább az `X-User-Email` fejlécet használjuk.
+#
+# Tipp: Újratesztelés előtt az `npm run seed` visszaállítja az AUTOINCREMENT
+# számlálókat az alapállapotra (@UJ_VENDEG_ID = 8, @UJ_FOGLALAS_ID = 2,
+# @UJ_SZOBA_ID = 4, @UJ_ETEL_ID = 9).
 # =============================================================================
 
 @BASE_URL = http://localhost:3000
@@ -18,8 +22,11 @@
 @ADMIN_EMAIL = admin@petofi.hu
 @ADMIN_JELSZO = admin123
 
-@DOLGOZO_EMAIL = dolgozo@petofi.hu
-@DOLGOZO_JELSZO = dolgozo123
+@KONYHAS_EMAIL = konyhas@petofi.hu
+@KONYHAS_JELSZO = konyhas123
+
+@TAKARITO_EMAIL = takarito@petofi.hu
+@TAKARITO_JELSZO = takarito123
 
 @MINTA_VENDEG_ID = 6
 @MINTA_VENDEG_EMAIL = vendeg@petofi.hu
@@ -28,18 +35,19 @@
 @TESZT_VENDEG_EMAIL = teszt.vendeg@example.com
 @TESZT_VENDEG_JELSZO = vendeg123
 
-@UJ_VENDEG_ID = 7
+@UJ_VENDEG_ID = 8
 @UJ_FOGLALAS_ID = 2
 @UJ_SZOBA_ID = 4
 @UJ_ETEL_ID = 9
 
-@AZNAPI_DATUM = 2026-12-07
-@FOGLALAS_ERKEZES = 2026-12-12
-@FOGLALAS_TAVOZAS = 2026-12-14
-@ADMIN_MENU_DATUM = 2026-12-20
+@KONYHA_DATUM = 2026-12-07
+@TAKARITAS_DATUM = 2026-12-09
+@FOGLALAS_ERKEZES = 2026-12-18
+@FOGLALAS_TAVOZAS = 2026-12-20
+@ADMIN_MENU_DATUM = 2026-12-22
 
 
-# =============================================================================
+### =============================================================================
 # 0. RENDSZER ÉS ALAP VÉGPONTOK (Technikai állapotellenőrzés)
 # =============================================================================
 
@@ -50,12 +58,12 @@ GET {{BASE_URL}}/
 GET {{BASE_URL}}/api/status
 
 
-# =============================================================================
+### =============================================================================
 # 1. VENDÉG – PROFIL (docs/user_story.md -> "Vendég – profil")
 # =============================================================================
 
-# -----------------------------------------------------------------------------
-# [Vendég – 1. pont] "A felhasználó regisztrál"
+### -----------------------------------------------------------------------------
+# [Vendég – 1. pont] "A felhasználó regisztrál (kizárólag vendég fiók jön létre)"
 # -----------------------------------------------------------------------------
 
 ### [Vendég 1. pont – Regisztráció] Új vendég felhasználó regisztrációja (201 Created)
@@ -88,7 +96,7 @@ Content-Type: application/json
 }
 
 
-# -----------------------------------------------------------------------------
+### -----------------------------------------------------------------------------
 # [Vendég – 2. pont] "A felhasználó bejelentkezik"
 # -----------------------------------------------------------------------------
 
@@ -137,9 +145,9 @@ Content-Type: application/json
 }
 
 
-# -----------------------------------------------------------------------------
-# [Vendég – 3. pont] "A felhasználó belép a szobakeresésbe"
-# (Jogosultsági táblázat: "Szobák megtekintése")
+### -----------------------------------------------------------------------------
+# [Vendég – 3. pont] "A felhasználó belép a szobakeresésbe és megnézi a szobákat, felszereléseket"
+# (Jogosultsági táblázat: "Szobák, felszerelések és napi menü megtekintése")
 # -----------------------------------------------------------------------------
 
 ### [Vendég 3. pont – Szobák megtekintése] Összes szoba lekérdezése felszerelésekkel (200 OK)
@@ -148,12 +156,12 @@ GET {{BASE_URL}}/api/szobak
 ### [Vendég 3. pont – Szobák megtekintése] Egy kiválasztott szoba részletes adatai (200 OK)
 GET {{BASE_URL}}/api/szobak/1
 
-### [Vendég 3. pont – Szobakeresés] Elérhető szobafelszerelések szótárának lekérdezése (200 OK)
+### [Vendég 3. pont – Felszerelések] Elérhető szobafelszerelések szótárának lekérdezése (200 OK)
 GET {{BASE_URL}}/api/felszerelesek
 
 
-# -----------------------------------------------------------------------------
-# [Vendég – 4. pont] "A felhasználó kiválaszt egy szobát és megadja a dátumot"
+### -----------------------------------------------------------------------------
+# [Vendég – 4. pont] "A felhasználó kiválaszt egy szobát és megadja az érkezés–távozás dátumát"
 # (Jogosultsági táblázat: "Szoba és dátum kiválasztása")
 # -----------------------------------------------------------------------------
 
@@ -161,35 +169,36 @@ GET {{BASE_URL}}/api/felszerelesek
 GET {{BASE_URL}}/api/szobak?erkezes={{FOGLALAS_ERKEZES}}&tavozas={{FOGLALAS_TAVOZAS}}
 
 ### [Vendég 4. pont – Szoba és dátum kiválasztása] Kizárólag a szabad szobák szűrése dátumra (200 OK)
-GET {{BASE_URL}}/api/szobak?erkezes={{AZNAPI_DATUM}}&tavozas=2026-12-09&csak_szabad=true
+GET {{BASE_URL}}/api/szobak?erkezes={{KONYHA_DATUM}}&tavozas={{TAKARITAS_DATUM}}&csak_szabad=true
 
 ### [Vendég 4. pont – Dátumválasztás hibateszt] Távozás nem későbbi az érkezésnél (várhatóan 400 Bad Request)
-GET {{BASE_URL}}/api/szobak?erkezes=2026-12-15&tavozas=2026-12-10
+GET {{BASE_URL}}/api/szobak?erkezes=2026-12-20&tavozas=2026-12-15
 
 
+### -----------------------------------------------------------------------------
+# [Vendég – 5. pont] "A felhasználó megnézi a napi menüt és étkezést választ (max. 5 adag / kategória / nap)"
+# (Jogosultsági táblázat: "Étkezés és menü kiválasztása foglaláshoz")
 # -----------------------------------------------------------------------------
-# [Vendég – 5. pont] "A felhasználó opcionálisan választhat hozzá étkezést (reggeli, ebéd, vacsora)"
-# (Jogosultsági táblázat: "Étkezés és menü kiválasztása")
-# -----------------------------------------------------------------------------
 
-### [Vendég 5. pont – Étkezés és menü kiválasztása] Teljes étlap lekérdezése kategóriákkal és A/B/fix opciókkal (200 OK)
+### [Vendég 5. pont – Étlap megtekintése] Teljes étlap lekérdezése kategóriákkal és A/B/fix opciókkal (200 OK)
 GET {{BASE_URL}}/api/etelek
 
-### [Vendég 5. pont – Étkezés és menü kiválasztása] Egy adott nap menüje (fix reggeli, A/B ebéd, fix vacsora) (200 OK)
+### [Vendég 5. pont – Napi menü] Egy adott nap menüje (fix reggeli, A/B ebéd, fix vacsora) (200 OK)
 GET {{BASE_URL}}/api/napi-menu?datum={{FOGLALAS_ERKEZES}}
 
-### [Vendég 5. pont – Étkezés és menü kiválasztása] Foglalási időszak összes napi menüje (200 OK)
+### [Vendég 5. pont – Napi menük időszakra] Foglalási időszak összes napi menüje (200 OK)
 GET {{BASE_URL}}/api/napi-menu?erkezes={{FOGLALAS_ERKEZES}}&tavozas={{FOGLALAS_TAVOZAS}}
 
 
-# -----------------------------------------------------------------------------
+### -----------------------------------------------------------------------------
 # [Vendég – 6. pont] "A felhasználó lefoglalja a szobát (elmentődik az adatbázisba)"
 # (Jogosultsági táblázat: "Szobafoglalás rögzítése")
 # -----------------------------------------------------------------------------
 
-### [Vendég 6. pont – Szobafoglalás rögzítése] Új foglalás pontos dátumra + napi étkezések (max 5 adag/kategória/nap) (201 Created)
+### [Vendég 6. pont – Szobafoglalás rögzítése] Új foglalás pontos dátumra + napi étkezések (201 Created)
 POST {{BASE_URL}}/api/foglalasok
 Content-Type: application/json
+X-User-Email: {{MINTA_VENDEG_EMAIL}}
 
 {
   "felhasznalo_id": "{{MINTA_VENDEG_ID}}",
@@ -198,17 +207,18 @@ Content-Type: application/json
   "tavozas_datum": "{{FOGLALAS_TAVOZAS}}",
   "vendegek_szama": 2,
   "etkezesek": [
-    { "datum": "2026-12-12", "etel_id": 8, "adag": 2 },
-    { "datum": "2026-12-13", "etel_id": 1, "adag": 2 },
-    { "datum": "2026-12-13", "etel_id": 2, "adag": 3 },
-    { "datum": "2026-12-13", "etel_id": 3, "adag": 2 },
-    { "datum": "2026-12-13", "etel_id": 4, "adag": 2 }
+    { "datum": "2026-12-18", "etel_id": 8, "adag": 2 },
+    { "datum": "2026-12-19", "etel_id": 1, "adag": 2 },
+    { "datum": "2026-12-19", "etel_id": 2, "adag": 3 },
+    { "datum": "2026-12-19", "etel_id": 3, "adag": 2 },
+    { "datum": "2026-12-19", "etel_id": 4, "adag": 2 }
   ]
 }
 
 ### [Vendég 6. pont – Foglalás hibateszt] Ugyanaz a szoba ugyanarra az időszakra már foglalt (várhatóan 409 Conflict)
 POST {{BASE_URL}}/api/foglalasok
 Content-Type: application/json
+X-User-Email: {{MINTA_VENDEG_EMAIL}}
 
 {
   "felhasznalo_id": "{{MINTA_VENDEG_ID}}",
@@ -222,6 +232,7 @@ Content-Type: application/json
 ### [Vendég 6. pont – Foglalás hibateszt] Ebéd A + B együtt meghaladja a napi 5 adagot (várhatóan 400 Bad Request)
 POST {{BASE_URL}}/api/foglalasok
 Content-Type: application/json
+X-User-Email: {{MINTA_VENDEG_EMAIL}}
 
 {
   "felhasznalo_id": "{{MINTA_VENDEG_ID}}",
@@ -230,141 +241,289 @@ Content-Type: application/json
   "tavozas_datum": "{{FOGLALAS_TAVOZAS}}",
   "vendegek_szama": 2,
   "etkezesek": [
-    { "datum": "2026-12-13", "etel_id": 2, "adag": 3 },
-    { "datum": "2026-12-13", "etel_id": 3, "adag": 3 }
+    { "datum": "2026-12-19", "etel_id": 2, "adag": 3 },
+    { "datum": "2026-12-19", "etel_id": 3, "adag": 3 }
   ]
 }
 
-### [Vendég 6. pont – Saját foglalások] A vendég saját rögzített foglalásainak lekérdezése (200 OK)
-GET {{BASE_URL}}/api/foglalasok?felhasznalo_id={{MINTA_VENDEG_ID}}
 
-### [Vendég 6. pont – Foglalás státusz] Foglalás státuszának módosítása / megerősítése (200 OK)
+### -----------------------------------------------------------------------------
+# [Vendég – 7. pont] "A felhasználó megtekinti a saját foglalásait és lemondhatja azokat"
+# (Jogosultsági táblázat: "Saját foglalások megtekintése és lemondása")
+# -----------------------------------------------------------------------------
+
+### [Vendég 7. pont – Saját foglalások] A vendég saját rögzített foglalásainak lekérdezése (200 OK)
+GET {{BASE_URL}}/api/foglalasok
+X-User-Email: {{MINTA_VENDEG_EMAIL}}
+
+### [Vendég 7. pont – Jogosultság hibateszt] Vendég nem erősítheti meg saját foglalását (várhatóan 403 Forbidden)
 PATCH {{BASE_URL}}/api/foglalasok/{{UJ_FOGLALAS_ID}}/statusz
 Content-Type: application/json
+X-User-Email: {{MINTA_VENDEG_EMAIL}}
 
 {
   "statusz": "megerositve"
 }
 
+### [Vendég 7. pont – Saját foglalás lemondása] A vendég lemondja a foglalását (200 OK)
+PATCH {{BASE_URL}}/api/foglalasok/{{UJ_FOGLALAS_ID}}/statusz
+Content-Type: application/json
+X-User-Email: {{MINTA_VENDEG_EMAIL}}
 
+{
+  "statusz": "lemondva"
+}
+
+### [Vendég 7. pont – Jogosultság hibateszt] Vendég nem férhet hozzá a konyhai végpontokhoz (várhatóan 403 Forbidden)
+GET {{BASE_URL}}/api/konyha/napi-igenyek?datum={{KONYHA_DATUM}}
+X-User-Email: {{MINTA_VENDEG_EMAIL}}
+
+### [Vendég 7. pont – Jogosultság hibateszt] Vendég nem férhet hozzá a takarítói végpontokhoz (várhatóan 403 Forbidden)
+GET {{BASE_URL}}/api/takaritas/szobak?datum={{TAKARITAS_DATUM}}
+X-User-Email: {{MINTA_VENDEG_EMAIL}}
+
+
+### =============================================================================
+# 2. KONYHÁS – PROFIL (docs/user_story.md -> "Konyhás – profil")
+# Kizárólag konyhai feladatok: takarítási, foglalási és admin műveletek tiltva!
 # =============================================================================
-# 2. DOLGOZÓ – PROFIL (docs/user_story.md -> "Dolgozó – profil")
-# =============================================================================
 
-# -----------------------------------------------------------------------------
-# [Dolgozó – 1. pont] "A felhasználó bejelentkezik"
+### -----------------------------------------------------------------------------
+# [Konyhás – 1. pont] "A felhasználó konyhás jogosultsággal bejelentkezik"
 # -----------------------------------------------------------------------------
 
-### [Dolgozó 1. pont – Bejelentkezés] Konyhai / takarító dolgozó bejelentkezése (200 OK)
+### [Konyhás 1. pont – Bejelentkezés] Konyhás munkatárs bejelentkezése (200 OK)
 POST {{BASE_URL}}/api/auth/login
 Content-Type: application/json
 
 {
-  "email": "{{DOLGOZO_EMAIL}}",
-  "jelszo": "{{DOLGOZO_JELSZO}}"
+  "email": "{{KONYHAS_EMAIL}}",
+  "jelszo": "{{KONYHAS_JELSZO}}"
 }
 
 
-# -----------------------------------------------------------------------------
-# [Dolgozó – 2. pont] "A felhasználó megnézi az aznapi étkezési igényeket és rendeléseket"
+### -----------------------------------------------------------------------------
+# [Konyhás – 2. pont] "A felhasználó megnézi az aznapi étkezési igényeket és rendeléseket"
 # (Jogosultsági táblázat: "Aznapi étkezési igények és rendelések lekérdezése")
 # -----------------------------------------------------------------------------
 
-### [Dolgozó 2. pont – Aznapi étkezési igények] Aznapi összes étkezési igény és rendelés lekérdezése (200 OK)
-GET {{BASE_URL}}/api/etkezesi-rendelesek/napi?datum={{AZNAPI_DATUM}}
+### [Konyhás 2. pont – Aznapi étkezési igények] Aznapi összes étkezési igény és rendelés lekérdezése (200 OK)
+GET {{BASE_URL}}/api/konyha/napi-igenyek?datum={{KONYHA_DATUM}}
+X-User-Email: {{KONYHAS_EMAIL}}
 
-### [Dolgozó 2. pont – Étkezési rendelések szűrése] Még készülőben lévő napi rendelések lekérdezése (200 OK)
-GET {{BASE_URL}}/api/etkezesi-rendelesek?datum={{AZNAPI_DATUM}}&statusz=keszuloben
+### [Konyhás 2. pont – Alias végpont] Ugyanez az /api/etkezesi-rendelesek/napi útvonalon (200 OK)
+GET {{BASE_URL}}/api/etkezesi-rendelesek/napi?datum={{KONYHA_DATUM}}
+X-User-Email: {{KONYHAS_EMAIL}}
 
 
-# -----------------------------------------------------------------------------
-# [Dolgozó – 3. pont] "A felhasználó látja, hogy melyik menüből mennyi kell a szobákhoz"
+### -----------------------------------------------------------------------------
+# [Konyhás – 3. pont] "A felhasználó látja a menünkénti összesítőt és hogy melyik szobához mennyi kell"
 # (Jogosultsági táblázat: "Szobákhoz tartozó menük és adagok megtekintése")
 # -----------------------------------------------------------------------------
 
-### [Dolgozó 3. pont – Szobákhoz tartozó menük és adagok] Menünkénti összesítő + szobánkénti adagbontás (200 OK)
-GET {{BASE_URL}}/api/etkezesi-rendelesek/szobak-szerint?datum={{AZNAPI_DATUM}}
+### [Konyhás 3. pont – Szobákhoz tartozó menük és adagok] Menünkénti összesítő + szobánkénti adagbontás (200 OK)
+GET {{BASE_URL}}/api/konyha/szobak-szerint?datum={{KONYHA_DATUM}}
+X-User-Email: {{KONYHAS_EMAIL}}
 
 
-# -----------------------------------------------------------------------------
-# [Dolgozó – 4. pont] "A felhasználó látja a szobák állapotát"
-# -----------------------------------------------------------------------------
-
-### [Dolgozó 4. pont – Szobák állapota] Összes szoba aktuális állapotának (szabad / foglalt / takaritas_alatt) megtekintése (200 OK)
-GET {{BASE_URL}}/api/szobak
-
-### [Dolgozó 4. pont – Szobák állapota szűrve] Szabad állapotú szobák szűrése (200 OK)
-GET {{BASE_URL}}/api/szobak?allapot=szabad
-
-
-# -----------------------------------------------------------------------------
-# [Dolgozó – 5. pont] "A felhasználó bejelöli, ha egy étel elkészült vagy kiadták"
-# (Jogosultsági táblázat: "Ételek állapotának rögzítése (elkészült / kiadva)")
+### -----------------------------------------------------------------------------
+# [Konyhás – 4. pont] "A felhasználó szűrheti az étkezési rendeléseket"
 # -----------------------------------------------------------------------------
 
-### [Dolgozó 5. pont – Étel állapota] Étkezési rendelés megjelölése ELKÉSZÜLTKÉNT (200 OK)
-PATCH {{BASE_URL}}/api/etkezesi-rendelesek/1/statusz
+### [Konyhás 4. pont – Rendelések szűrése] Még készülőben lévő napi rendelések lekérdezése (200 OK)
+GET {{BASE_URL}}/api/konyha/rendelesek?datum={{KONYHA_DATUM}}&statusz=keszuloben
+X-User-Email: {{KONYHAS_EMAIL}}
+
+### [Konyhás 4. pont – Egy rendelés részletei] Kiválasztott étkezési rendelés részletei (200 OK)
+GET {{BASE_URL}}/api/konyha/rendelesek/1
+X-User-Email: {{KONYHAS_EMAIL}}
+
+
+### -----------------------------------------------------------------------------
+# [Konyhás – 5. pont] "A felhasználó rögzíti az ételek állapotát: keszuloben -> elkeszult -> kiadva"
+# (Jogosultsági táblázat: "Ételek állapotának rögzítése")
+# -----------------------------------------------------------------------------
+
+### [Konyhás 5. pont – Étel állapota] Étkezési rendelés megjelölése ELKÉSZÜLTKÉNT (200 OK)
+PATCH {{BASE_URL}}/api/konyha/rendelesek/1/statusz
 Content-Type: application/json
+X-User-Email: {{KONYHAS_EMAIL}}
 
 {
   "statusz": "elkeszult"
 }
 
-### [Dolgozó 5. pont – Étel állapota] Étkezési rendelés megjelölése KIADOTTKÉNT (200 OK)
-PATCH {{BASE_URL}}/api/etkezesi-rendelesek/1/statusz
+### [Konyhás 5. pont – Étel állapota] Étkezési rendelés megjelölése KIADOTTKÉNT (200 OK)
+PATCH {{BASE_URL}}/api/konyha/rendelesek/1/statusz
 Content-Type: application/json
+X-User-Email: {{KONYHAS_EMAIL}}
 
 {
   "statusz": "kiadva"
 }
 
-### [Dolgozó 5. pont – Étel állapota visszaállítás] Étkezési rendelés visszaállítása KÉSZÜLŐBEN állapotra (200 OK)
-PATCH {{BASE_URL}}/api/etkezesi-rendelesek/1/statusz
+### [Konyhás 5. pont – Étel állapota visszaállítás] Étkezési rendelés visszaállítása KÉSZÜLŐBEN állapotra (200 OK)
+PATCH {{BASE_URL}}/api/konyha/rendelesek/1/statusz
 Content-Type: application/json
+X-User-Email: {{KONYHAS_EMAIL}}
 
 {
   "statusz": "keszuloben"
 }
 
-### [Dolgozó 5. pont – Étel állapota hibateszt] Érvénytelen ételállapot megadása (várhatóan 400 Bad Request)
-PATCH {{BASE_URL}}/api/etkezesi-rendelesek/1/statusz
+### [Konyhás 5. pont – Étel állapota hibateszt] Érvénytelen ételállapot megadása (várhatóan 400 Bad Request)
+PATCH {{BASE_URL}}/api/konyha/rendelesek/1/statusz
 Content-Type: application/json
+X-User-Email: {{KONYHAS_EMAIL}}
 
 {
   "statusz": "megsult"
 }
 
 
-# -----------------------------------------------------------------------------
-# [Dolgozó – 6. pont] "A felhasználó bejelöli, ha elkezdte vagy befejezte a takarítást"
+### -----------------------------------------------------------------------------
+# [Konyhás – Jogosultsági elhatárolás tesztek] ("csak Konyhás" szerepkör ellenőrzése)
 # -----------------------------------------------------------------------------
 
-### [Dolgozó 6. pont – Takarítás elkezdése] Szoba állapotának átállítása "takaritas_alatt" értékre (200 OK)
-PATCH {{BASE_URL}}/api/szobak/1/allapot
+### [Konyhás jogosultság tiltás] Konyhás NEM kérdezheti le a takarítói munkafelületet (várhatóan 403 Forbidden)
+GET {{BASE_URL}}/api/takaritas/szobak?datum={{TAKARITAS_DATUM}}
+X-User-Email: {{KONYHAS_EMAIL}}
+
+### [Konyhás jogosultság tiltás] Konyhás NEM módosíthatja egy szoba takarítási állapotát (várhatóan 403 Forbidden)
+PATCH {{BASE_URL}}/api/takaritas/szobak/1/kezdes
+X-User-Email: {{KONYHAS_EMAIL}}
+
+### [Konyhás jogosultság tiltás] Konyhás NEM foglalhat szobát konyhás profilból (várhatóan 403 Forbidden)
+POST {{BASE_URL}}/api/foglalasok
+Content-Type: application/json
+X-User-Email: {{KONYHAS_EMAIL}}
+
+{
+  "szoba_id": 3,
+  "erkezes_datum": "2026-12-24",
+  "tavozas_datum": "2026-12-26",
+  "vendegek_szama": 1
+}
+
+### [Konyhás jogosultság tiltás] Konyhás NEM kérhet le admin kimutatásokat (várhatóan 403 Forbidden)
+GET {{BASE_URL}}/api/kimutatasok
+X-User-Email: {{KONYHAS_EMAIL}}
+
+
+### =============================================================================
+# 3. TAKARÍTÓ – PROFIL (docs/user_story.md -> "Takarító – profil")
+# Kizárólag takarítási feladatok: konyhai, foglalási és admin műveletek tiltva!
+# =============================================================================
+
+### -----------------------------------------------------------------------------
+# [Takarító – 1. pont] "A felhasználó takarító jogosultsággal bejelentkezik"
+# -----------------------------------------------------------------------------
+
+### [Takarító 1. pont – Bejelentkezés] Takarító munkatárs bejelentkezése (200 OK)
+POST {{BASE_URL}}/api/auth/login
 Content-Type: application/json
 
 {
-  "allapot": "takaritas_alatt"
+  "email": "{{TAKARITO_EMAIL}}",
+  "jelszo": "{{TAKARITO_JELSZO}}"
 }
 
-### [Dolgozó 6. pont – Takarítás ellenőrzése] Takarítás alatt álló szobák lekérdezése (200 OK)
-GET {{BASE_URL}}/api/szobak?allapot=takaritas_alatt
 
-### [Dolgozó 6. pont – Takarítás befejezése] Szoba állapotának visszaállítása "szabad" értékre (200 OK)
-PATCH {{BASE_URL}}/api/szobak/1/allapot
+### -----------------------------------------------------------------------------
+# [Takarító – 2. pont] "A felhasználó látja az összes szoba állapotát és a napi távozási/érkezési teendőket"
+# (Jogosultsági táblázat: "Szobák állapotának és a takarítandó szobák megtekintése")
+# -----------------------------------------------------------------------------
+
+### [Takarító 2. pont – Szobák takarítási áttekintése] Összes szoba állapota és távozó/érkező jelzései (200 OK)
+GET {{BASE_URL}}/api/takaritas/szobak?datum={{TAKARITAS_DATUM}}
+X-User-Email: {{TAKARITO_EMAIL}}
+
+### [Takarító 2. pont – Szobák szűrése állapotra] Kizárólag a szabad állapotú szobák szűrése (200 OK)
+GET {{BASE_URL}}/api/takaritas/szobak?datum={{TAKARITAS_DATUM}}&allapot=szabad
+X-User-Email: {{TAKARITO_EMAIL}}
+
+
+### -----------------------------------------------------------------------------
+# [Takarító – 3. pont] "A felhasználó lekérdezi a kifejezetten takarításra váró / takarítás alatt álló szobákat"
+# -----------------------------------------------------------------------------
+
+### [Takarító 3. pont – Takarítandó szobák] Aznap felszabaduló vagy takarítás alatt álló szobák listája (200 OK)
+GET {{BASE_URL}}/api/takaritas/takaritando?datum={{TAKARITAS_DATUM}}
+X-User-Email: {{TAKARITO_EMAIL}}
+
+
+### -----------------------------------------------------------------------------
+# [Takarító – 4. pont] "A felhasználó bejelöli, amikor elkezdte egy szoba takarítását (takaritas_alatt)"
+# (Jogosultsági táblázat: "Takarítás elkezdésének és befejezésének rögzítése")
+# -----------------------------------------------------------------------------
+
+### [Takarító 4. pont – Takarítás elkezdése] 101-es szoba takarításának indítása (200 OK)
+PATCH {{BASE_URL}}/api/takaritas/szobak/1/kezdes
+X-User-Email: {{TAKARITO_EMAIL}}
+
+### [Takarító 4. pont – Takarítás alatt álló szobák ellenőrzése] Szűrés a takaritas_alatt állapotra (200 OK)
+GET {{BASE_URL}}/api/takaritas/szobak?datum={{TAKARITAS_DATUM}}&allapot=takaritas_alatt
+X-User-Email: {{TAKARITO_EMAIL}}
+
+
+### -----------------------------------------------------------------------------
+# [Takarító – 5. pont] "A felhasználó bejelöli, amikor befejezte a takarítást (szabad)"
+# -----------------------------------------------------------------------------
+
+### [Takarító 5. pont – Takarítás befejezése] 101-es szoba megjelölése kitakarítottként / szabadként (200 OK)
+PATCH {{BASE_URL}}/api/takaritas/szobak/1/kesz
+X-User-Email: {{TAKARITO_EMAIL}}
+
+### [Takarító 5. pont – Közvetlen állapotmódosítás] Szoba állapotának módosítása /api/takaritas/szobak/:id/allapot végponton (200 OK)
+PATCH {{BASE_URL}}/api/takaritas/szobak/1/allapot
 Content-Type: application/json
+X-User-Email: {{TAKARITO_EMAIL}}
 
 {
   "allapot": "szabad"
 }
 
+### [Takarító 5. pont – Állapot hibateszt] Érvénytelen szobaállapot megadása (várhatóan 400 Bad Request)
+PATCH {{BASE_URL}}/api/takaritas/szobak/1/allapot
+Content-Type: application/json
+X-User-Email: {{TAKARITO_EMAIL}}
 
-# =============================================================================
-# 3. ADMIN – PROFIL (docs/user_story.md -> "Admin – profil")
-# =============================================================================
+{
+  "allapot": "felujitas_alatt"
+}
 
+
+### -----------------------------------------------------------------------------
+# [Takarító – Jogosultsági elhatárolás tesztek] ("csak Takarító" szerepkör ellenőrzése)
 # -----------------------------------------------------------------------------
-# [Admin – 1. pont] "A felhasználó bejelentkezik"
+
+### [Takarító jogosultság tiltás] Takarító NEM kérdezheti le a konyhai étkezési rendeléseket (várhatóan 403 Forbidden)
+GET {{BASE_URL}}/api/konyha/napi-igenyek?datum={{KONYHA_DATUM}}
+X-User-Email: {{TAKARITO_EMAIL}}
+
+### [Takarító jogosultság tiltás] Takarító NEM módosíthatja egy étel elkészítési állapotát (várhatóan 403 Forbidden)
+PATCH {{BASE_URL}}/api/konyha/rendelesek/1/statusz
+Content-Type: application/json
+X-User-Email: {{TAKARITO_EMAIL}}
+
+{
+  "statusz": "elkeszult"
+}
+
+### [Takarító jogosultság tiltás] Takarító NEM adhat hozzá vagy törölhet szobát (várhatóan 403 Forbidden)
+DELETE {{BASE_URL}}/api/szobak/1
+X-User-Email: {{TAKARITO_EMAIL}}
+
+### [Takarító jogosultság tiltás] Hitelesítés nélküli kérés védett végpontra (várhatóan 401 Unauthorized)
+PATCH {{BASE_URL}}/api/takaritas/szobak/1/kezdes
+
+
+### =============================================================================
+# 4. ADMIN – PROFIL (docs/user_story.md -> "Admin – profil")
+# =============================================================================
+
+### -----------------------------------------------------------------------------
+# [Admin – 1. pont] "A felhasználó adminisztrátorként bejelentkezik"
 # -----------------------------------------------------------------------------
 
 ### [Admin 1. pont – Bejelentkezés] Adminisztrátor bejelentkezése (200 OK)
@@ -386,14 +545,15 @@ Content-Type: application/json
 }
 
 
-# -----------------------------------------------------------------------------
-# [Admin – 2. pont] "A felhasználó hozzáad, módosít vagy töröl egy szobát"
-# (Jogosultsági táblázat: "Szobák hozzáadása, módosítása és törlése")
+### -----------------------------------------------------------------------------
+# [Admin – 2. pont] "A felhasználó új szobát ad hozzá felszerelésekkel, módosítja vagy törli"
+# (Jogosultsági táblázat: "Szobák és felszereléseik hozzáadása, módosítása és törlése")
 # -----------------------------------------------------------------------------
 
 ### [Admin 2. pont – Szoba hozzáadása] Új szoba létrehozása felszerelésekkel (201 Created)
 POST {{BASE_URL}}/api/szobak
 Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
 
 {
   "szobaszam": "301",
@@ -407,6 +567,7 @@ Content-Type: application/json
 ### [Admin 2. pont – Szoba hozzáadása hibateszt] Már létező szobaszám (várhatóan 409 Conflict)
 POST {{BASE_URL}}/api/szobak
 Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
 
 {
   "szobaszam": "101",
@@ -418,6 +579,7 @@ Content-Type: application/json
 ### [Admin 2. pont – Szoba módosítása] A létrehozott szoba adatainak és felszereléseinek frissítése (200 OK)
 PUT {{BASE_URL}}/api/szobak/{{UJ_SZOBA_ID}}
 Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
 
 {
   "ferohely": 3,
@@ -428,16 +590,18 @@ Content-Type: application/json
 
 ### [Admin 2. pont – Szoba törlése] A létrehozott teszt szoba törlése (200 OK)
 DELETE {{BASE_URL}}/api/szobak/{{UJ_SZOBA_ID}}
+X-User-Email: {{ADMIN_EMAIL}}
 
 
-# -----------------------------------------------------------------------------
-# [Admin – 3. pont] "A felhasználó beállítja a napi menüt"
-# (Jogosultsági táblázat: "Napi menü és étlap beállítása, módosítása")
+### -----------------------------------------------------------------------------
+# [Admin – 3. pont] "A felhasználó kezeli az étlapot és beállítja a napi menüt"
+# (Jogosultsági táblázat: "Napi menü és étlap beállítása, módosítása, törlése")
 # -----------------------------------------------------------------------------
 
 ### [Admin 3. pont – Étlap bővítése] Új étel hozzáadása az étlaphoz (201 Created)
 POST {{BASE_URL}}/api/etelek
 Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
 
 {
   "nev": "A menü - Erdei gombaleves, Szarvaspörkölt dödöllével",
@@ -450,6 +614,7 @@ Content-Type: application/json
 ### [Admin 3. pont – Étlap módosítása] Felvett étel árának és leírásának módosítása (200 OK)
 PUT {{BASE_URL}}/api/etelek/{{UJ_ETEL_ID}}
 Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
 
 {
   "ar": 4200,
@@ -459,6 +624,7 @@ Content-Type: application/json
 ### [Admin 3. pont – Napi menü beállítása] Adott nap teljes menüjének (reggeli, A/B ebéd, vacsora) beállítása (200 OK)
 PUT {{BASE_URL}}/api/napi-menu
 Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
 
 {
   "datum": "{{ADMIN_MENU_DATUM}}",
@@ -471,6 +637,7 @@ Content-Type: application/json
 ### [Admin 3. pont – Napi menü hibateszt] Reggeli étel beállítása ebéd A opcióként (várhatóan 400 Bad Request)
 PUT {{BASE_URL}}/api/napi-menu
 Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
 
 {
   "datum": "{{ADMIN_MENU_DATUM}}",
@@ -482,55 +649,107 @@ GET {{BASE_URL}}/api/napi-menu?datum={{ADMIN_MENU_DATUM}}
 
 ### [Admin 3. pont – Napi menü törlése] Az adott napi egyedi menübeosztás visszaállítása (200 OK)
 DELETE {{BASE_URL}}/api/napi-menu?datum={{ADMIN_MENU_DATUM}}
+X-User-Email: {{ADMIN_EMAIL}}
 
 ### [Admin 3. pont – Étlap elem törlése] A létrehozott teszt étel törlése az étlapról (200 OK)
 DELETE {{BASE_URL}}/api/etelek/{{UJ_ETEL_ID}}
+X-User-Email: {{ADMIN_EMAIL}}
 
 
-# -----------------------------------------------------------------------------
-# [Admin – 4. pont] "A felhasználó megnézi az összes beérkezett foglalást"
-# (Jogosultsági táblázat: "Összes beérkezett foglalás megtekintése")
+### -----------------------------------------------------------------------------
+# [Admin – 4. pont] "A felhasználó megnézi az összes foglalást, kezeli a státuszát vagy törli"
+# (Jogosultsági táblázat: "Összes beérkezett foglalás megtekintése, státuszkezelése és törlése")
 # -----------------------------------------------------------------------------
 
 ### [Admin 4. pont – Összes foglalás] Összes beérkezett foglalás listázása vendéggel, szobával és étkezésekkel (200 OK)
 GET {{BASE_URL}}/api/foglalasok
+X-User-Email: {{ADMIN_EMAIL}}
 
 ### [Admin 4. pont – Egy foglalás részletei] Kiválasztott foglalás részletes adatlapja (200 OK)
 GET {{BASE_URL}}/api/foglalasok/1
+X-User-Email: {{ADMIN_EMAIL}}
+
+### [Admin 4. pont – Foglalás megerősítése] Adminisztrátor megerősíti a foglalást (200 OK)
+PATCH {{BASE_URL}}/api/foglalasok/{{UJ_FOGLALAS_ID}}/statusz
+Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
+
+{
+  "statusz": "megerositve"
+}
+
+### [Admin 4. pont – Foglalás törlése] A teszt során létrehozott foglalás végleges törlése (200 OK)
+DELETE {{BASE_URL}}/api/foglalasok/{{UJ_FOGLALAS_ID}}
+X-User-Email: {{ADMIN_EMAIL}}
 
 
-# -----------------------------------------------------------------------------
-# [Admin – 5. pont] "A felhasználó törölhet egy foglalást vagy egy felhasználót"
-# (Jogosultsági táblázat: "Foglalások és felhasználók törlése")
+### -----------------------------------------------------------------------------
+# [Admin – 5. pont] "A felhasználó áttekinti a felhasználókat, módosítja a szerepkörüket vagy törli őket"
+# (Jogosultsági táblázat: "Felhasználók megtekintése, szerepkörük módosítása és törlése")
 # -----------------------------------------------------------------------------
 
 ### [Admin 5. pont – Felhasználók áttekintése] Összes regisztrált felhasználó listázása (jelszó nélkül) (200 OK)
 GET {{BASE_URL}}/api/felhasznalok
+X-User-Email: {{ADMIN_EMAIL}}
 
-### [Admin 5. pont – Jogosultság módosítása] Felhasználó szerepkörének módosítása dolgozóra (200 OK)
+### [Admin 5. pont – Szerepkör módosítása Konyhásra] Felhasználó átsorolása "konyhas" szerepkörbe (200 OK)
 PATCH {{BASE_URL}}/api/felhasznalok/{{UJ_VENDEG_ID}}/szerepkor
 Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
+
+{
+  "szerepkor": "konyhas"
+}
+
+### [Admin 5. pont – Szerepkör módosítása Takarítóra] Felhasználó átsorolása "takarito" szerepkörbe (200 OK)
+PATCH {{BASE_URL}}/api/felhasznalok/{{UJ_VENDEG_ID}}/szerepkor
+Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
+
+{
+  "szerepkor": "takarito"
+}
+
+### [Admin 5. pont – Szerepkör hibateszt] Megszűnt régi "dolgozo" szerepkör elutasítása (várhatóan 400 Bad Request)
+PATCH {{BASE_URL}}/api/felhasznalok/{{UJ_VENDEG_ID}}/szerepkor
+Content-Type: application/json
+X-User-Email: {{ADMIN_EMAIL}}
 
 {
   "szerepkor": "dolgozo"
 }
 
-### [Admin 5. pont – Foglalás törlése] A teszt során létrehozott foglalás végleges törlése (200 OK)
-DELETE {{BASE_URL}}/api/foglalasok/{{UJ_FOGLALAS_ID}}
-
 ### [Admin 5. pont – Felhasználó törlése] A teszt során regisztrált felhasználó törlése (200 OK)
 DELETE {{BASE_URL}}/api/felhasznalok/{{UJ_VENDEG_ID}}
+X-User-Email: {{ADMIN_EMAIL}}
 
-### [Admin 5. pont – Felhasználó törlése hibateszt] Alapértelmezett fő admin fiók törlésének védelme (várhatóan 400 Bad Request)
+### [Admin 5. pont – Fő admin védelem] Alapértelmezett fő admin fiók törlésének védelme (várhatóan 400 Bad Request)
 DELETE {{BASE_URL}}/api/felhasznalok/1
+X-User-Email: {{ADMIN_EMAIL}}
 
 
+### -----------------------------------------------------------------------------
+# [Admin – 6. pont] "A felhasználó rálát a konyhai rendelésekre és a takarítási állapotokra is"
 # -----------------------------------------------------------------------------
-# [Admin – 6. pont] "A felhasználó kimutatásokat is kérhet le a lekérdezés oldalon"
+
+### [Admin 6. pont – Konyhai rálátás] Adminisztrátori hozzáférés a napi konyhai összesítőhöz (200 OK)
+GET {{BASE_URL}}/api/konyha/szobak-szerint?datum={{KONYHA_DATUM}}
+X-User-Email: {{ADMIN_EMAIL}}
+
+### [Admin 6. pont – Takarítási rálátás] Adminisztrátori hozzáférés a takarítási áttekintőhöz (200 OK)
+GET {{BASE_URL}}/api/takaritas/szobak?datum={{TAKARITAS_DATUM}}
+X-User-Email: {{ADMIN_EMAIL}}
+
+
+### -----------------------------------------------------------------------------
+# [Admin – 7. pont] "A felhasználó teljes vagy időszakra szűrt kimutatásokat kér le"
+# (Jogosultsági táblázat: "Statisztikák és bevételi/kihasználtsági kimutatások lekérdezése")
 # -----------------------------------------------------------------------------
 
-### [Admin 6. pont – Kimutatások] Teljes panzió statisztika és bevételi/kihasználtsági kimutatás (200 OK)
+### [Admin 7. pont – Kimutatások] Teljes panzió statisztika (szerepkörök: vendeg, konyhas, takarito, admin) (200 OK)
 GET {{BASE_URL}}/api/kimutatasok
+X-User-Email: {{ADMIN_EMAIL}}
 
-### [Admin 6. pont – Kimutatások időszakra] Kimutatás lekérdezése adott dátumtartományra szűrve (200 OK)
+### [Admin 7. pont – Kimutatások időszakra] Kimutatás lekérdezése adott dátumtartományra szűrve (200 OK)
 GET {{BASE_URL}}/api/kimutatasok?mettol=2026-12-01&meddig=2026-12-31
+X-User-Email: {{ADMIN_EMAIL}}

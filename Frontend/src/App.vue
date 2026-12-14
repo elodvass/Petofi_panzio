@@ -22,6 +22,7 @@ const inThreeDaysISO = addDaysISO(new Date(), 3)
 
 // Állapotok
 const currentUser = ref(null)
+const authToken = ref('')
 const showAuthModal = ref(false)
 const authMode = ref('login') // 'login' vagy 'register'
 
@@ -71,6 +72,48 @@ const bookingSubmitting = ref(false)
 const bookings = ref([])
 const loadingBookings = ref(false)
 
+// Konyhás pult állapotok (csak konyhás + admin)
+const kitchenDate = ref(todayISO)
+const kitchenSummary = ref(null)
+const loadingKitchen = ref(false)
+const kitchenError = ref('')
+
+// Takarítói pult állapotok (csak takarító + admin)
+const cleaningDate = ref(todayISO)
+const cleaningFilter = ref('') // '' | 'takaritando' | 'szabad' | 'takaritas_alatt' | 'foglalt'
+const cleaningOverview = ref(null)
+const loadingCleaning = ref(false)
+const cleaningError = ref('')
+
+// Admin pult állapotok (felhasználók szerepkörei + kimutatások)
+const adminUsers = ref([])
+const adminReport = ref(null)
+const loadingAdmin = ref(false)
+const adminError = ref('')
+
+// Szerepkör segédek
+const isAdmin = computed(() => currentUser.value?.szerepkor === 'admin')
+const isKitchen = computed(() => currentUser.value?.szerepkor === 'konyhas')
+const isCleaner = computed(() => currentUser.value?.szerepkor === 'takarito')
+const isKitchenOrAdmin = computed(() => isKitchen.value || isAdmin.value)
+const isCleanerOrAdmin = computed(() => isCleaner.value || isAdmin.value)
+const canBook = computed(
+  () => !currentUser.value || currentUser.value.szerepkor === 'vendeg' || isAdmin.value,
+)
+
+// Hitelesítési fejlécek összeállítása védett végpontokhoz
+const getAuthHeaders = (extra = {}) => {
+  const headers = { ...extra }
+  if (authToken.value) {
+    headers.Authorization = `Bearer ${authToken.value}`
+  } else if (currentUser.value?.id) {
+    headers['X-User-Id'] = String(currentUser.value.id)
+  } else if (currentUser.value?.email) {
+    headers['X-User-Email'] = String(currentUser.value.email)
+  }
+  return headers
+}
+
 // API alap URL (helyben Vite proxy -> localhost:3000, code-server proxy alatt /proxy/3000/api)
 const API_URL = import.meta.env.VITE_API_URL || (
   window.location.pathname.startsWith('/absproxy/') || window.location.pathname.startsWith('/proxy/')
@@ -78,12 +121,40 @@ const API_URL = import.meta.env.VITE_API_URL || (
     : '/api'
 )
 
+// Szerepkör-függő adatok betöltése bejelentkezett felhasználónak
+const loadRoleSpecificData = async () => {
+  if (!currentUser.value) return
+  const tasks = []
+  if (currentUser.value.szerepkor === 'vendeg' || currentUser.value.szerepkor === 'admin') {
+    tasks.push(loadBookings())
+  }
+  if (isKitchenOrAdmin.value) {
+    tasks.push(loadKitchenData())
+  }
+  if (isCleanerOrAdmin.value) {
+    tasks.push(loadCleaningData())
+  }
+  if (isAdmin.value) {
+    tasks.push(loadAdminData())
+  }
+  await Promise.all(tasks)
+}
+
 // Felhasználó betöltése localStorage-ból
 onMounted(async () => {
   const savedUser = localStorage.getItem('petofi_user')
+  const savedToken = localStorage.getItem('petofi_token')
+  if (savedToken) {
+    authToken.value = savedToken
+  }
   if (savedUser) {
     try {
-      currentUser.value = JSON.parse(savedUser)
+      const parsed = JSON.parse(savedUser)
+      if (parsed?.szerepkor === 'dolgozo') {
+        parsed.szerepkor = 'konyhas'
+        localStorage.setItem('petofi_user', JSON.stringify(parsed))
+      }
+      currentUser.value = parsed
       if (currentUser.value?.nev) {
         logFrontendState(
           'AUTH',
@@ -94,6 +165,7 @@ onMounted(async () => {
       }
     } catch (e) {
       localStorage.removeItem('petofi_user')
+      localStorage.removeItem('petofi_token')
     }
   }
   await Promise.all([
@@ -101,7 +173,7 @@ onMounted(async () => {
     loadDailyMenu(selectedMenuDate.value)
   ])
   if (currentUser.value) {
-    await loadBookings()
+    await loadRoleSpecificData()
   }
 })
 
@@ -183,7 +255,7 @@ const loadDailyMenu = async (datum, triggeredByUser = false) => {
 
 // Foglalások lekérdezése (admin mindent lát, vendég a sajátjait)
 const loadBookings = async () => {
-  if (!currentUser.value) {
+  if (!currentUser.value || (currentUser.value.szerepkor !== 'vendeg' && currentUser.value.szerepkor !== 'admin')) {
     bookings.value = []
     return
   }
@@ -192,7 +264,7 @@ const loadBookings = async () => {
     const url = currentUser.value.szerepkor === 'admin'
       ? `${API_URL}/foglalasok`
       : `${API_URL}/foglalasok?felhasznalo_id=${currentUser.value.id}`
-    const res = await fetch(url)
+    const res = await fetch(url, { headers: getAuthHeaders() })
     if (res.ok) {
       bookings.value = await res.json()
     }
@@ -202,6 +274,160 @@ const loadBookings = async () => {
     }
   } finally {
     loadingBookings.value = false
+  }
+}
+
+// Konyhás pult: napi menü- és szobánkénti étkezési rendelések lekérdezése
+const loadKitchenData = async (triggeredByUser = false) => {
+  if (!isKitchenOrAdmin.value) return
+  if (triggeredByUser) {
+    logBrowserAction('KONYHA', `Konyhai rendelések lekérdezése dátumra: ${kitchenDate.value}`)
+  }
+  loadingKitchen.value = true
+  kitchenError.value = ''
+  try {
+    const res = await fetch(
+      `${API_URL}/konyha/szobak-szerint?datum=${encodeURIComponent(kitchenDate.value)}`,
+      { headers: getAuthHeaders() },
+    )
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data.message || 'Nem sikerült lekérni a konyhai rendeléseket.')
+    }
+    kitchenSummary.value = data
+  } catch (err) {
+    kitchenError.value = err.message
+  } finally {
+    loadingKitchen.value = false
+  }
+}
+
+// Konyhás pult: étel állapotának módosítása (keszuloben / elkeszult / kiadva)
+const updateMealStatus = async (rendelesId, statusz) => {
+  logBrowserAction('KONYHA', `Ételrendelés (#${rendelesId}) állapot váltása -> ${statusz}`)
+  kitchenError.value = ''
+  try {
+    const res = await fetch(`${API_URL}/konyha/rendelesek/${rendelesId}/statusz`, {
+      method: 'PATCH',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ statusz }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data.message || 'Nem sikerült frissíteni az étel állapotát.')
+    }
+    logFrontendState('KONYHA', `Ételrendelés (#${rendelesId}) állapota: ${statusz}`, 'success')
+    await loadKitchenData()
+  } catch (err) {
+    kitchenError.value = err.message
+  }
+}
+
+// Takarítói pult: szobák takarítási áttekintése
+const loadCleaningData = async (triggeredByUser = false) => {
+  if (!isCleanerOrAdmin.value) return
+  if (triggeredByUser) {
+    logBrowserAction('TAKARÍTÁS', `Takarítási áttekintő frissítése (${cleaningDate.value})`)
+  }
+  loadingCleaning.value = true
+  cleaningError.value = ''
+  try {
+    const params = new URLSearchParams({ datum: cleaningDate.value })
+    if (cleaningFilter.value && cleaningFilter.value !== 'takaritando') {
+      params.set('allapot', cleaningFilter.value)
+    }
+    const endpoint =
+      cleaningFilter.value === 'takaritando'
+        ? `${API_URL}/takaritas/takaritando?datum=${encodeURIComponent(cleaningDate.value)}`
+        : `${API_URL}/takaritas/szobak?${params.toString()}`
+    const res = await fetch(endpoint, { headers: getAuthHeaders() })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data.message || 'Nem sikerült lekérni a takarítási adatokat.')
+    }
+    if (cleaningFilter.value === 'takaritando') {
+      cleaningOverview.value = {
+        datum: data.datum,
+        osszesito: cleaningOverview.value?.osszesito || null,
+        szobak: data.szobak || [],
+      }
+    } else {
+      cleaningOverview.value = data
+    }
+  } catch (err) {
+    cleaningError.value = err.message
+  } finally {
+    loadingCleaning.value = false
+  }
+}
+
+// Takarítói pult: takarítás elkezdése / befejezése
+const changeCleaningState = async (szoba, action) => {
+  const endpoint =
+    action === 'kezdes'
+      ? `${API_URL}/takaritas/szobak/${szoba.id}/kezdes`
+      : `${API_URL}/takaritas/szobak/${szoba.id}/kesz`
+  logBrowserAction(
+    'TAKARÍTÁS',
+    `${szoba.szobaszam}. szoba: ${action === 'kezdes' ? 'takarítás elkezdése' : 'takarítás befejezése'}`,
+  )
+  cleaningError.value = ''
+  try {
+    const res = await fetch(endpoint, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data.message || 'Nem sikerült módosítani a szoba takarítási állapotát.')
+    }
+    logFrontendState('TAKARÍTÁS', data.message || 'Szobaállapot frissítve', 'success')
+    await Promise.all([loadCleaningData(), loadRoomsAndAmenities(dateFilterActive.value)])
+  } catch (err) {
+    cleaningError.value = err.message
+  }
+}
+
+// Admin pult: felhasználók és kimutatás lekérdezése
+const loadAdminData = async () => {
+  if (!isAdmin.value) return
+  loadingAdmin.value = true
+  adminError.value = ''
+  try {
+    const [usersRes, repRes] = await Promise.all([
+      fetch(`${API_URL}/felhasznalok`, { headers: getAuthHeaders() }),
+      fetch(`${API_URL}/kimutatasok`, { headers: getAuthHeaders() }),
+    ])
+    if (usersRes.ok) {
+      adminUsers.value = await usersRes.json()
+    }
+    if (repRes.ok) {
+      adminReport.value = await repRes.json()
+    }
+  } catch (err) {
+    adminError.value = err.message
+  } finally {
+    loadingAdmin.value = false
+  }
+}
+
+const changeUserRoleAdmin = async (user, newRole) => {
+  if (!isAdmin.value || user.szerepkor === newRole) return
+  logBrowserAction('ADMIN', `Szerepkör módosítása: ${user.email} -> ${newRole}`)
+  adminError.value = ''
+  try {
+    const res = await fetch(`${API_URL}/felhasznalok/${user.id}/szerepkor`, {
+      method: 'PATCH',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ szerepkor: newRole }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data.message || 'Nem sikerült módosítani a szerepkört.')
+    }
+    await loadAdminData()
+  } catch (err) {
+    adminError.value = err.message
   }
 }
 
@@ -339,10 +565,14 @@ const handleLogin = async () => {
     }
 
     currentUser.value = data.user
+    authToken.value = data.token || ''
     localStorage.setItem('petofi_user', JSON.stringify(data.user))
+    if (data.token) {
+      localStorage.setItem('petofi_token', data.token)
+    }
     authSuccess.value = `Sikeres bejelentkezés! Üdv, ${data.user.nev}!`
     logFrontendState('AUTH', `Sikeres bejelentkezés: ${data.user.nev} (${data.user.szerepkor})`, 'success')
-    await loadBookings()
+    await loadRoleSpecificData()
 
     setTimeout(() => {
       showAuthModal.value = false
@@ -379,10 +609,14 @@ const handleRegister = async () => {
     }
 
     currentUser.value = data.user
+    authToken.value = data.token || ''
     localStorage.setItem('petofi_user', JSON.stringify(data.user))
+    if (data.token) {
+      localStorage.setItem('petofi_token', data.token)
+    }
     authSuccess.value = `Sikeres regisztráció! Üdvözlünk vendégünkként, ${data.user.nev}!`
     logFrontendState('AUTH', `Sikeres regisztráció: ${data.user.nev} (${data.user.szerepkor})`, 'success')
-    await loadBookings()
+    await loadRoleSpecificData()
 
     setTimeout(() => {
       showAuthModal.value = false
@@ -400,8 +634,14 @@ const handleRegister = async () => {
 const handleLogout = () => {
   const user = currentUser.value
   currentUser.value = null
+  authToken.value = ''
   bookings.value = []
+  kitchenSummary.value = null
+  cleaningOverview.value = null
+  adminUsers.value = []
+  adminReport.value = null
   localStorage.removeItem('petofi_user')
+  localStorage.removeItem('petofi_token')
   logBrowserAction(
     'AUTH',
     user ? `Kijelentkezés: ${user.nev} (${user.szerepkor})` : 'Kijelentkezés',
@@ -413,7 +653,8 @@ const roleBadge = computed(() => {
   if (!currentUser.value) return null
   switch (currentUser.value.szerepkor) {
     case 'admin': return { text: 'Adminisztrátor', class: 'badge-admin' }
-    case 'dolgozo': return { text: 'Dolgozó (Konyha)', class: 'badge-staff' }
+    case 'konyhas': return { text: 'Konyhás', class: 'badge-kitchen' }
+    case 'takarito': return { text: 'Takarító', class: 'badge-cleaner' }
     default: return { text: 'Vendég', class: 'badge-guest' }
   }
 })
@@ -429,6 +670,10 @@ const onBookRoom = async (szoba) => {
       `${szoba.szobaszam}. szoba foglalása kattintás -> bejelentkezés szükséges`,
       { level: 'warn', icon: '🔒' },
     )
+    return
+  }
+
+  if (!canBook.value) {
     return
   }
 
@@ -481,7 +726,7 @@ const submitBooking = async () => {
   try {
     const res = await fetch(`${API_URL}/foglalasok`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         felhasznalo_id: currentUser.value.id,
         szoba_id: selectedRoom.value.id,
@@ -522,17 +767,17 @@ const submitBooking = async () => {
   }
 }
 
-// Foglalás lemondása
-const cancelBooking = async (bookingId) => {
-  logBrowserAction('FOGLALÁS', `Foglalás lemondása (#${bookingId})`)
+// Foglalás státuszának módosítása / lemondása
+const updateBookingStatusUI = async (bookingId, statusz) => {
+  logBrowserAction('FOGLALÁS', `Foglalás státusz módosítása (#${bookingId} -> ${statusz})`)
   try {
     const res = await fetch(`${API_URL}/foglalasok/${bookingId}/statusz`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ statusz: 'lemondva' })
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ statusz })
     })
     if (res.ok) {
-      logFrontendState('FOGLALÁS', `Foglalás lemondva (#${bookingId})`, 'success')
+      logFrontendState('FOGLALÁS', `Foglalás státusza frissítve (#${bookingId}: ${statusz})`, 'success')
       await Promise.all([
         loadBookings(),
         loadRoomsAndAmenities(dateFilterActive.value)
@@ -540,8 +785,26 @@ const cancelBooking = async (bookingId) => {
     }
   } catch (err) {
     if (!isRequestLogged(err)) {
-      console.warn('Lemondási hiba:', err)
+      console.warn('Státuszmódosítási hiba:', err)
     }
+  }
+}
+
+const cancelBooking = async (bookingId) => updateBookingStatusUI(bookingId, 'lemondva')
+
+const mealStatusLabel = (statusz) => {
+  switch (statusz) {
+    case 'elkeszult': return 'Elkészült'
+    case 'kiadva': return 'Kiadva'
+    default: return 'Készülőben'
+  }
+}
+
+const roomStateLabel = (allapot) => {
+  switch (allapot) {
+    case 'takaritas_alatt': return 'Takarítás alatt'
+    case 'foglalt': return 'Foglalt'
+    default: return 'Szabad'
   }
 }
 
@@ -571,7 +834,10 @@ const bookingStatusLabel = (statusz) => {
           <a href="#hero">Főoldal</a>
           <a href="#szobak">Szobáink</a>
           <a href="#etlap">Napi Menü</a>
-          <a v-if="currentUser" href="#foglalasaim">Foglalásaim</a>
+          <a v-if="isKitchenOrAdmin" href="#konyha">🍳 Konyha</a>
+          <a v-if="isCleanerOrAdmin" href="#takaritas">🧹 Takarítás</a>
+          <a v-if="currentUser && canBook" href="#foglalasaim">{{ isAdmin ? 'Foglalások' : 'Foglalásaim' }}</a>
+          <a v-if="isAdmin" href="#admin-felhasznalok">⚙️ Admin</a>
           <a href="#rolunk">Rólunk</a>
         </nav>
 
@@ -689,7 +955,7 @@ const bookingStatusLabel = (statusz) => {
               class="room-status"
               :class="szoba.allapot === 'szabad' ? 'status-free' : 'status-busy'"
             >
-              {{ szoba.allapot === 'szabad' ? 'Szabad' : szoba.allapot }}
+              {{ roomStateLabel(szoba.allapot) }}
             </span>
           </div>
 
@@ -713,9 +979,12 @@ const bookingStatusLabel = (statusz) => {
             <button
               @click="onBookRoom(szoba)"
               class="btn btn-primary w-full"
-              :disabled="dateFilterActive && !szoba.szabad_a_datumra"
+              :disabled="!canBook || (dateFilterActive && !szoba.szabad_a_datumra)"
             >
-              <template v-if="dateFilterActive && !szoba.szabad_a_datumra">
+              <template v-if="!canBook">
+                Foglalás vendég / admin szerepkörrel
+              </template>
+              <template v-else-if="dateFilterActive && !szoba.szabad_a_datumra">
                 Nem elérhető ezen a dátumon
               </template>
               <template v-else>
@@ -798,8 +1067,208 @@ const bookingStatusLabel = (statusz) => {
       </div>
     </section>
 
-    <!-- Saját / Összes Foglalás szekció -->
-    <section v-if="currentUser" id="foglalasaim" class="section-container">
+    <!-- KONYHÁS PULT (Csak Konyhás és Admin) -->
+    <section v-if="isKitchenOrAdmin" id="konyha" class="section-container">
+      <div class="section-header">
+        <span class="sub-title">🍳 Konyhás munkafelület</span>
+        <h2>Napi étkezési igények & szobákhoz tartozó menük</h2>
+        <p>Kizárólag konyhás és adminisztrátori jogosultsággal elérhető nézet: adagösszesítő és ételállapot rögzítése.</p>
+      </div>
+
+      <div class="menu-date-bar">
+        <label for="kitchen-date-picker"><strong>Konyhai nap kiválasztása:</strong></label>
+        <input
+          id="kitchen-date-picker"
+          v-model="kitchenDate"
+          type="date"
+          @change="loadKitchenData(true)"
+        />
+        <button @click="loadKitchenData(true)" class="btn btn-outline btn-sm">Frissítés</button>
+      </div>
+
+      <div v-if="kitchenError" class="alert alert-error">{{ kitchenError }}</div>
+      <div v-if="loadingKitchen" class="loading-box">Konyhai rendelések betöltése...</div>
+
+      <template v-else-if="kitchenSummary">
+        <div v-if="!kitchenSummary.menu_osszesito?.length" class="empty-bookings">
+          A kiválasztott napra ({{ kitchenSummary.datum }}) nincs rögzített étkezési rendelés.
+        </div>
+
+        <template v-else>
+          <h3 class="subsection-heading">
+            Menünkénti összesítő ({{ kitchenSummary.osszes_adag }} adag összesen)
+          </h3>
+          <div class="role-cards-grid">
+            <div v-for="m in kitchenSummary.menu_osszesito" :key="m.etel_id" class="role-stat-card">
+              <div class="menu-tag-row">
+                <span class="menu-category-tag">{{ m.kategoria }}</span>
+                <span class="menu-option-badge option-choice">{{ m.opcio }}</span>
+              </div>
+              <h4>{{ m.nev }}</h4>
+              <div class="stat-pills-row">
+                <span class="stat-pill">Összesen: <strong>{{ m.osszes_adag }} adag</strong></span>
+                <span class="stat-pill pill-pending">Készülőben: {{ m.keszuloben_adag }}</span>
+                <span class="stat-pill pill-ready">Elkészült: {{ m.elkeszult_adag }}</span>
+                <span class="stat-pill pill-served">Kiadva: {{ m.kiadva_adag }}</span>
+              </div>
+            </div>
+          </div>
+
+          <h3 class="subsection-heading">Szobákhoz tartozó rendelések és állapotkezelés</h3>
+          <div class="bookings-list">
+            <div v-for="room in kitchenSummary.szobak" :key="room.foglalas_id" class="booking-card">
+              <div class="booking-card-top">
+                <div>
+                  <h3>
+                    {{ room.szobaszam }}. szoba
+                    <small v-if="room.vendeg_nev">({{ room.vendeg_nev }})</small>
+                  </h3>
+                  <p class="booking-dates">Összesen {{ room.osszes_adag }} adag ezen a napon</p>
+                </div>
+              </div>
+
+              <div class="kitchen-orders-list">
+                <div v-for="tetel in room.etelek" :key="tetel.rendeles_id" class="kitchen-order-row">
+                  <div>
+                    <strong>{{ tetel.adag }}× {{ tetel.nev }}</strong>
+                    <span class="meal-meta"> ({{ tetel.kategoria }} · {{ tetel.opcio }})</span>
+                  </div>
+                  <div class="kitchen-order-actions">
+                    <span class="stat-pill" :class="{
+                      'pill-pending': tetel.statusz === 'keszuloben',
+                      'pill-ready': tetel.statusz === 'elkeszult',
+                      'pill-served': tetel.statusz === 'kiadva'
+                    }">
+                      {{ mealStatusLabel(tetel.statusz) }}
+                    </span>
+                    <button
+                      class="btn btn-outline btn-sm"
+                      :disabled="tetel.statusz === 'keszuloben'"
+                      @click="updateMealStatus(tetel.rendeles_id, 'keszuloben')"
+                    >
+                      Készülőben
+                    </button>
+                    <button
+                      class="btn btn-secondary btn-sm"
+                      :disabled="tetel.statusz === 'elkeszult'"
+                      @click="updateMealStatus(tetel.rendeles_id, 'elkeszult')"
+                    >
+                      Elkészült
+                    </button>
+                    <button
+                      class="btn btn-primary btn-sm"
+                      :disabled="tetel.statusz === 'kiadva'"
+                      @click="updateMealStatus(tetel.rendeles_id, 'kiadva')"
+                    >
+                      Kiadva
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
+      </template>
+    </section>
+
+    <!-- TAKARÍTÓI PULT (Csak Takarító és Admin) -->
+    <section v-if="isCleanerOrAdmin" id="takaritas" class="section-container bg-warm">
+      <div class="section-header">
+        <span class="sub-title">🧹 Takarítói munkafelület</span>
+        <h2>Szobák állapota & napi takarítási teendők</h2>
+        <p>Kizárólag takarító és adminisztrátori jogosultsággal elérhető nézet: takarítás indítása és befejezése.</p>
+      </div>
+
+      <div class="menu-date-bar">
+        <label for="cleaning-date-picker"><strong>Dátum:</strong></label>
+        <input
+          id="cleaning-date-picker"
+          v-model="cleaningDate"
+          type="date"
+          @change="loadCleaningData(true)"
+        />
+        <select v-model="cleaningFilter" class="role-select" @change="loadCleaningData(true)">
+          <option value="">Összes szoba</option>
+          <option value="takaritando">Csak takarítandó / takarítás alatt</option>
+          <option value="takaritas_alatt">Takarítás alatt</option>
+          <option value="szabad">Szabad</option>
+          <option value="foglalt">Foglalt</option>
+        </select>
+        <button @click="loadCleaningData(true)" class="btn btn-outline btn-sm">Frissítés</button>
+      </div>
+
+      <div v-if="cleaningError" class="alert alert-error">{{ cleaningError }}</div>
+      <div v-if="loadingCleaning" class="loading-box">Takarítási adatok betöltése...</div>
+
+      <template v-else-if="cleaningOverview">
+        <div v-if="cleaningOverview.osszesito" class="kpi-strip">
+          <div class="kpi-box">
+            <span>Összes szoba</span>
+            <strong>{{ cleaningOverview.osszesito.osszes_szoba }}</strong>
+          </div>
+          <div class="kpi-box">
+            <span>Szabad</span>
+            <strong>{{ cleaningOverview.osszesito.szabad }}</strong>
+          </div>
+          <div class="kpi-box">
+            <span>Takarítás alatt</span>
+            <strong>{{ cleaningOverview.osszesito.takaritas_alatt }}</strong>
+          </div>
+          <div class="kpi-box">
+            <span>Takarítandó / ma távozó</span>
+            <strong>{{ cleaningOverview.osszesito.takaritando_szobak_szama }}</strong>
+          </div>
+        </div>
+
+        <div v-if="!cleaningOverview.szobak?.length" class="empty-bookings">
+          A kiválasztott szűrővel nincs megjeleníthető szoba.
+        </div>
+
+        <div v-else class="rooms-grid">
+          <div v-for="room in cleaningOverview.szobak" :key="room.id" class="room-card">
+            <div class="room-card-header">
+              <span class="room-number">{{ room.szobaszam }}. szoba</span>
+              <span
+                class="room-status"
+                :class="room.allapot === 'szabad' ? 'status-free' : 'status-busy'"
+              >
+                {{ roomStateLabel(room.allapot) }}
+              </span>
+            </div>
+
+            <div class="room-card-body">
+              <h3>{{ room.leiras }}</h3>
+              <p class="cleaning-task-note">{{ room.takaritasi_teendo }}</p>
+              <div class="stat-pills-row">
+                <span v-if="room.ma_tavozik" class="stat-pill pill-pending">🚪 Ma távozó vendég</span>
+                <span v-if="room.ma_erkezik" class="stat-pill pill-ready">🧳 Ma érkező vendég</span>
+                <span v-if="room.jelenleg_lakott" class="stat-pill">🛏️ Jelenleg lakott</span>
+              </div>
+            </div>
+
+            <div class="room-card-footer cleaning-actions">
+              <button
+                class="btn btn-secondary btn-sm"
+                :disabled="room.allapot === 'takaritas_alatt'"
+                @click="changeCleaningState(room, 'kezdes')"
+              >
+                🧹 Takarítás elkezdése
+              </button>
+              <button
+                class="btn btn-primary btn-sm"
+                :disabled="room.allapot === 'szabad'"
+                @click="changeCleaningState(room, 'kesz')"
+              >
+                ✅ Takarítás kész
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+    </section>
+
+    <!-- Saját / Összes Foglalás szekció (Csak Vendég és Admin) -->
+    <section v-if="currentUser && canBook" id="foglalasaim" class="section-container">
       <div class="section-header">
         <span class="sub-title">{{ currentUser.szerepkor === 'admin' ? 'Admin áttekintés' : 'Saját fiók' }}</span>
         <h2>{{ currentUser.szerepkor === 'admin' ? 'Beérkezett foglalások' : 'Foglalásaim' }}</h2>
@@ -831,6 +1300,13 @@ const bookingStatusLabel = (statusz) => {
                 {{ bookingStatusLabel(b.statusz) }}
               </span>
               <button
+                v-if="isAdmin && b.statusz === 'fuggoben'"
+                @click="updateBookingStatusUI(b.id, 'megerositve')"
+                class="btn btn-primary btn-sm"
+              >
+                Megerősítés
+              </button>
+              <button
                 v-if="b.statusz !== 'lemondva'"
                 @click="cancelBooking(b.id)"
                 class="btn btn-outline btn-sm"
@@ -847,7 +1323,7 @@ const bookingStatusLabel = (statusz) => {
                 <span class="meal-date">{{ m.datum }}</span> —
                 <strong>{{ m.adag }}×</strong>
                 {{ m.etel?.nev }}
-                <span class="meal-meta">({{ m.etel?.kategoria }}, {{ m.etel?.opcio }})</span>
+                <span class="meal-meta">({{ m.etel?.kategoria }}, {{ m.etel?.opcio }} · {{ mealStatusLabel(m.statusz) }})</span>
               </li>
             </ul>
           </div>
@@ -856,6 +1332,61 @@ const bookingStatusLabel = (statusz) => {
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- ADMIN PULT: Felhasználók szerepkörei & Kimutatás összesítő -->
+    <section v-if="isAdmin" id="admin-felhasznalok" class="section-container bg-warm">
+      <div class="section-header">
+        <span class="sub-title">⚙️ Adminisztráció</span>
+        <h2>Szerepkörök kezelése & Panzió kimutatások</h2>
+        <p>Felhasználók átsorolása Vendég, Konyhás, Takarító és Admin szerepkörökbe, valamint bevételi összesítő.</p>
+      </div>
+
+      <div v-if="adminError" class="alert alert-error">{{ adminError }}</div>
+      <div v-if="loadingAdmin" class="loading-box">Admin adatok betöltése...</div>
+
+      <template v-else>
+        <div v-if="adminReport?.osszesito" class="kpi-strip">
+          <div class="kpi-box">
+            <span>Összes bevétel</span>
+            <strong>{{ Number(adminReport.osszesito.osszes_bevetel_ft).toLocaleString('hu-HU') }} Ft</strong>
+          </div>
+          <div class="kpi-box">
+            <span>Szobabevétel</span>
+            <strong>{{ Number(adminReport.osszesito.szoba_bevetel_ft).toLocaleString('hu-HU') }} Ft</strong>
+          </div>
+          <div class="kpi-box">
+            <span>Étkezési bevétel</span>
+            <strong>{{ Number(adminReport.osszesito.etkezes_bevetel_ft).toLocaleString('hu-HU') }} Ft</strong>
+          </div>
+          <div class="kpi-box">
+            <span>Aktív foglalások</span>
+            <strong>{{ adminReport.osszesito.aktiv_foglalasok_szama }} db</strong>
+          </div>
+        </div>
+
+        <div class="bookings-list">
+          <div v-for="u in adminUsers" :key="u.id" class="booking-card admin-user-row">
+            <div>
+              <strong>{{ u.nev }}</strong>
+              <span class="meal-meta"> ({{ u.email }})</span>
+            </div>
+            <div class="kitchen-order-actions">
+              <select
+                class="role-select"
+                :value="u.szerepkor"
+                :disabled="u.email === 'admin@petofi.hu'"
+                @change="changeUserRoleAdmin(u, $event.target.value)"
+              >
+                <option value="vendeg">Vendég (vendeg)</option>
+                <option value="konyhas">Konyhás (konyhas)</option>
+                <option value="takarito">Takarító (takarito)</option>
+                <option value="admin">Adminisztrátor (admin)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </template>
     </section>
 
     <!-- Rólunk szekció -->
@@ -1031,14 +1562,17 @@ const bookingStatusLabel = (statusz) => {
           </button>
 
           <div class="auth-footer-note">
-            Teszt admin fiók: <code>admin@petofi.hu</code> | Jelszó: <code>admin123</code>
+            <div>Admin: <code>admin@petofi.hu</code> / <code>admin123</code></div>
+            <div>Konyhás: <code>konyhas@petofi.hu</code> / <code>konyhas123</code></div>
+            <div>Takarító: <code>takarito@petofi.hu</code> / <code>takarito123</code></div>
+            <div>Vendég: <code>vendeg@petofi.hu</code> / <code>vendeg123</code></div>
           </div>
         </form>
 
         <!-- Regisztráció űrlap -->
         <form v-else @submit.prevent="handleRegister" class="auth-form">
           <div class="guest-info-banner">
-            ℹ️ <strong>Vendég regisztráció:</strong> Itt kizárólag vendég fiókot tudsz létrehozni. Dolgozói jogosultságot az adminisztrátor tud adni.
+            ℹ️ <strong>Vendég regisztráció:</strong> Itt kizárólag vendég fiókot tudsz létrehozni. Konyhás vagy takarító jogosultságot az adminisztrátor tud adni.
           </div>
           <div class="form-group">
             <label>Teljes név</label>
@@ -1155,8 +1689,140 @@ const bookingStatusLabel = (statusz) => {
   font-weight: 600;
 }
 .badge-admin { background: #fee2e2; color: #991b1b; }
+.badge-kitchen { background: #fef3c7; color: #92400e; }
+.badge-cleaner { background: #dbeafe; color: #1e40af; }
 .badge-staff { background: #dbeafe; color: #1e40af; }
 .badge-guest { background: #dcfce7; color: #166534; }
+
+.subsection-heading {
+  margin: 1.5rem 0 1rem;
+  font-size: 1.2rem;
+  color: var(--text-main);
+}
+
+.role-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.75rem;
+}
+
+.role-stat-card {
+  background: #fff;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 1.15rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.role-stat-card h4 {
+  margin: 0.6rem 0;
+  font-size: 1.05rem;
+}
+
+.stat-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.stat-pill {
+  font-size: 0.76rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: #f3f4f6;
+  color: #374151;
+  font-weight: 600;
+}
+
+.pill-pending { background: #fef3c7; color: #92400e; }
+.pill-ready { background: #dbeafe; color: #1e40af; }
+.pill-served { background: #dcfce7; color: #166534; }
+
+.kitchen-orders-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+}
+
+.kitchen-order-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  background: var(--bg-main);
+  border-radius: var(--radius-sm);
+}
+
+.kitchen-order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.cleaning-task-note {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  margin: 0.4rem 0 0.6rem;
+}
+
+.cleaning-actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: space-between;
+}
+
+.cleaning-actions .btn {
+  flex: 1;
+}
+
+.role-select {
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  font-family: inherit;
+  font-size: 0.88rem;
+}
+
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.kpi-box {
+  background: #fff;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.kpi-box span {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.kpi-box strong {
+  font-size: 1.35rem;
+  color: var(--primary);
+}
+
+.admin-user-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
 
 /* Gombok */
 .btn {

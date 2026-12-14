@@ -1,13 +1,14 @@
 const express = require('express');
 const foglalasController = require('../controllers/foglalasController');
+const { authorizeRoles } = require('../middlewares/authorizeRoles');
 const { validateCreateFoglalas, validateFoglalasStatusz } = require('../middlewares/validateFoglalas');
 
 const router = express.Router();
 
-router.get('/', foglalasController.getAll);
-router.get('/:id', foglalasController.getById);
-router.post('/', validateCreateFoglalas, foglalasController.create);
-router.patch('/:id/statusz', validateFoglalasStatusz, foglalasController.updateStatus);
-router.delete('/:id', foglalasController.remove);
+router.get('/', authorizeRoles('vendeg', 'admin'), foglalasController.getAll);
+router.get('/:id', authorizeRoles('vendeg', 'admin'), foglalasController.getById);
+router.post('/', authorizeRoles('vendeg', 'admin'), validateCreateFoglalas, foglalasController.create);
+router.patch('/:id/statusz', authorizeRoles('vendeg', 'admin'), validateFoglalasStatusz, foglalasController.updateStatus);
+router.delete('/:id', authorizeRoles('admin'), foglalasController.remove);
 
 module.exports = router;

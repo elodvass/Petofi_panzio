@@ -126,6 +126,16 @@ async function updateStatus(id, statusz) {
     return findByIdDetailed(id);
 }
 
+async function findActiveTouchingDate(datum) {
+    return Foglalas.findAll({
+        where: {
+            statusz: { [Op.ne]: 'lemondva' },
+            erkezes_datum: { [Op.lte]: datum },
+            tavozas_datum: { [Op.gte]: datum }
+        }
+    });
+}
+
 async function deleteById(id) {
     const deletedCount = await Foglalas.destroy({
         where: { id }
@@ -139,5 +149,6 @@ module.exports = {
     findOverlappingBooking,
     createBookingWithMeals,
     updateStatus,
+    findActiveTouchingDate,
     deleteById
 };

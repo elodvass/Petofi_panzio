@@ -1,6 +1,6 @@
 const felhasznaloRepository = require('../repositories/felhasznaloRepository');
 
-const ENGEDELYEZETT_SZEREPKOROK = ['vendeg', 'dolgozo', 'admin'];
+const ENGEDELYEZETT_SZEREPKOROK = ['vendeg', 'konyhas', 'takarito', 'admin'];
 const VEDETT_ADMIN_EMAIL = 'admin@petofi.hu';
 
 function createServiceError(message, statusCode) {
