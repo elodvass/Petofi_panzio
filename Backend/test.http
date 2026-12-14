@@ -17,7 +17,8 @@
 # @UJ_SZOBA_ID = 4, @UJ_ETEL_ID = 9).
 # =============================================================================
 
-@BASE_URL = http://localhost:3000
+#@BASE_URL = http://localhost:3000
+@BASE_URL = http://195.199.213.243:3024
 
 @ADMIN_EMAIL = admin@petofi.hu
 @ADMIN_JELSZO = admin123
