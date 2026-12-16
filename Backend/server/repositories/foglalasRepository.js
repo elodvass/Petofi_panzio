@@ -4,50 +4,47 @@ const {
     Foglalas,
     Felhasznalo,
     Szoba,
-    Felszereles,
     EtkezesiRendeles,
     Etel
 } = require('../models');
 
-const DETAILED_INCLUDES = [
+const LEAN_INCLUDES = [
     {
         model: Felhasznalo,
         as: 'felhasznalo',
-        attributes: ['id', 'nev', 'email', 'szerepkor']
+        attributes: ['id', 'nev', 'email']
     },
     {
         model: Szoba,
         as: 'szoba',
-        include: [
-            {
-                model: Felszereles,
-                as: 'felszerelesek',
-                attributes: ['id', 'nev'],
-                through: { attributes: [] }
-            }
-        ]
+        attributes: ['id', 'szobaszam', 'ar_per_ej', 'allapot']
     },
     {
         model: EtkezesiRendeles,
         as: 'etkezesiRendelesek',
+        attributes: ['id', 'datum', 'napszak', 'adag', 'egysegar', 'megjegyzes', 'statusz'],
         include: [
             {
                 model: Etel,
-                as: 'etel'
+                as: 'etel',
+                attributes: ['id', 'nev']
             }
         ]
     }
 ];
 
-async function findAllDetailed({ felhasznalo_id } = {}) {
+async function findAllDetailed({ felhasznalo_id, statusz } = {}) {
     const where = {};
     if (felhasznalo_id !== undefined && felhasznalo_id !== null) {
         where.felhasznalo_id = felhasznalo_id;
     }
+    if (statusz !== undefined && statusz !== '') {
+        where.statusz = statusz;
+    }
 
     return Foglalas.findAll({
         where,
-        include: DETAILED_INCLUDES,
+        include: LEAN_INCLUDES,
         order: [
             ['id', 'DESC'],
             [{ model: EtkezesiRendeles, as: 'etkezesiRendelesek' }, 'datum', 'ASC'],
@@ -58,7 +55,7 @@ async function findAllDetailed({ felhasznalo_id } = {}) {
 
 async function findByIdDetailed(id) {
     return Foglalas.findByPk(id, {
-        include: DETAILED_INCLUDES,
+        include: LEAN_INCLUDES,
         order: [
             [{ model: EtkezesiRendeles, as: 'etkezesiRendelesek' }, 'datum', 'ASC'],
             [{ model: EtkezesiRendeles, as: 'etkezesiRendelesek' }, 'id', 'ASC']
@@ -101,10 +98,13 @@ async function createBookingWithMeals({ bookingData, mealsData }) {
         if (mealsData.length > 0) {
             const rowsToInsert = mealsData.map((meal) => ({
                 foglalas_id: foglalas.id,
-                datum: meal.datum,
                 etel_id: meal.etel_id,
+                datum: meal.datum,
+                napszak: meal.napszak,
                 adag: meal.adag,
-                statusz: 'keszuloben'
+                egysegar: meal.egysegar,
+                megjegyzes: meal.megjegyzes || null,
+                statusz: 'leadva'
             }));
             await EtkezesiRendeles.bulkCreate(rowsToInsert, {
                 transaction,
@@ -126,16 +126,6 @@ async function updateStatus(id, statusz) {
     return findByIdDetailed(id);
 }
 
-async function findActiveTouchingDate(datum) {
-    return Foglalas.findAll({
-        where: {
-            statusz: { [Op.ne]: 'lemondva' },
-            erkezes_datum: { [Op.lte]: datum },
-            tavozas_datum: { [Op.gte]: datum }
-        }
-    });
-}
-
 async function deleteById(id) {
     const deletedCount = await Foglalas.destroy({
         where: { id }
@@ -149,6 +139,5 @@ module.exports = {
     findOverlappingBooking,
     createBookingWithMeals,
     updateStatus,
-    findActiveTouchingDate,
     deleteById
 };

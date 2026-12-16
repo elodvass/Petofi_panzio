@@ -1,7 +1,24 @@
 const szobaRepository = require('../repositories/szobaRepository');
-const foglalasRepository = require('../repositories/foglalasRepository');
 const szobaService = require('./szobaService');
 const { ENGEDELYEZETT_ALLAPOTOK } = require('../middlewares/validateSzoba');
+
+const TAKARITANDO_ALLAPOTOK = ['vendeg_elment', 'takaritast_ker', 'takaritas_alatt'];
+
+const PRIORITAS = {
+    vendeg_elment: 1,
+    takaritast_ker: 2,
+    takaritas_alatt: 3,
+    foglalt: 4,
+    szabad: 5
+};
+
+const TEENDO_SZOVEG = {
+    vendeg_elment: 'Vendég elment – végtakarítás szükséges',
+    takaritast_ker: 'Lakott szoba – a vendég takarítást kért',
+    takaritas_alatt: 'Takarítás folyamatban',
+    foglalt: 'Jelenleg lakott (nem kért takarítást)',
+    szabad: 'Tiszta, kiadható'
+};
 
 function createServiceError(message, statusCode) {
     const error = new Error(message);
@@ -9,27 +26,16 @@ function createServiceError(message, statusCode) {
     return error;
 }
 
-function isValidISODate(value) {
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-    const [year, month, day] = value.split('-').map(Number);
-    const dt = new Date(Date.UTC(year, month - 1, day));
-    return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
+function toCleanerRoom(room) {
+    return {
+        id: room.id,
+        szobaszam: room.szobaszam,
+        allapot: room.allapot,
+        teendo: TEENDO_SZOVEG[room.allapot] || ''
+    };
 }
 
-function getTodayISO() {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-}
-
-async function getCleaningOverview({ datum, allapot } = {}) {
-    const targetDate = datum !== undefined && datum !== '' ? String(datum).trim() : getTodayISO();
-    if (!isValidISODate(targetDate)) {
-        throw createServiceError('Érvénytelen dátumformátum! Használj ÉÉÉÉ-HH-NN formátumot.', 400);
-    }
-
+async function getCleaningOverview({ allapot } = {}) {
     if (allapot !== undefined && allapot !== '') {
         if (!ENGEDELYEZETT_ALLAPOTOK.includes(String(allapot))) {
             throw createServiceError(
@@ -39,119 +45,77 @@ async function getCleaningOverview({ datum, allapot } = {}) {
         }
     }
 
-    const [rooms, activeBookings] = await Promise.all([
-        szobaRepository.findAllWithFelszerelesek(),
-        foglalasRepository.findActiveTouchingDate(targetDate)
-    ]);
-
-    const checkoutRoomIds = new Set();
-    const checkinRoomIds = new Set();
-    const occupiedRoomIds = new Set();
-
-    for (const booking of activeBookings) {
-        if (booking.tavozas_datum === targetDate) {
-            checkoutRoomIds.add(booking.szoba_id);
-        }
-        if (booking.erkezes_datum === targetDate) {
-            checkinRoomIds.add(booking.szoba_id);
-        }
-        if (booking.erkezes_datum <= targetDate && booking.tavozas_datum > targetDate) {
-            occupiedRoomIds.add(booking.szoba_id);
-        }
-    }
+    const rooms = await szobaRepository.findAllBasic();
 
     const osszesito = {
         osszes_szoba: rooms.length,
         szabad: 0,
         foglalt: 0,
+        takaritast_ker: 0,
+        vendeg_elment: 0,
         takaritas_alatt: 0,
-        takaritando_szobak_szama: 0,
-        ma_tavozik_szobak_szama: 0,
-        ma_erkezik_szobak_szama: 0
+        takaritando_szama: 0
     };
 
-    const enrichedRooms = rooms.map((roomModel) => {
-        const room = roomModel.toJSON();
-        const maTavozik = checkoutRoomIds.has(room.id);
-        const maErkezik = checkinRoomIds.has(room.id);
-        const jelenlegLakott = occupiedRoomIds.has(room.id);
-        const takaritando = room.allapot === 'takaritas_alatt' || maTavozik;
+    for (const r of rooms) {
+        if (osszesito[r.allapot] !== undefined) {
+            osszesito[r.allapot] += 1;
+        }
+        if (TAKARITANDO_ALLAPOTOK.includes(r.allapot)) {
+            osszesito.takaritando_szama += 1;
+        }
+    }
 
-        if (osszesito[room.allapot] !== undefined) {
-            osszesito[room.allapot] += 1;
-        }
-        if (takaritando) {
-            osszesito.takaritando_szobak_szama += 1;
-        }
-        if (maTavozik) {
-            osszesito.ma_tavozik_szobak_szama += 1;
-        }
-        if (maErkezik) {
-            osszesito.ma_erkezik_szobak_szama += 1;
-        }
-
-        let takaritasiTeendo = 'Nincs azonnali teendő';
-        if (room.allapot === 'takaritas_alatt') {
-            takaritasiTeendo = 'Takarítás folyamatban';
-        } else if (maTavozik && maErkezik) {
-            takaritasiTeendo = 'Sürgős takarítás (ma távozó és érkező vendég)';
-        } else if (maTavozik) {
-            takaritasiTeendo = 'Takarítandó (ma távozó vendég után)';
-        }
-
-        return {
-            id: room.id,
-            szobaszam: room.szobaszam,
-            ferohely: room.ferohely,
-            leiras: room.leiras,
-            allapot: room.allapot,
-            ma_tavozik: maTavozik,
-            ma_erkezik: maErkezik,
-            jelenleg_lakott: jelenlegLakott,
-            takaritando,
-            takaritasi_teendo: takaritasiTeendo,
-            felszerelesek: room.felszerelesek || []
-        };
-    });
-
-    const filteredRooms =
-        allapot !== undefined && allapot !== ''
-            ? enrichedRooms.filter((r) => r.allapot === String(allapot))
-            : enrichedRooms;
+    let list = rooms.map(toCleanerRoom);
+    if (allapot !== undefined && allapot !== '') {
+        list = list.filter((r) => r.allapot === String(allapot));
+    }
 
     return {
-        datum: targetDate,
         osszesito,
-        szobak: filteredRooms
+        szobak: list
     };
 }
 
-async function getRoomsNeedingCleaning({ datum } = {}) {
-    const overview = await getCleaningOverview({ datum });
-    const takaritandoSzobak = overview.szobak.filter((r) => r.takaritando);
+async function getRoomsNeedingCleaning() {
+    const rooms = await szobaRepository.findAllBasic();
+    const takaritando = rooms
+        .filter((r) => TAKARITANDO_ALLAPOTOK.includes(r.allapot))
+        .sort((a, b) => (PRIORITAS[a.allapot] ?? 9) - (PRIORITAS[b.allapot] ?? 9))
+        .map(toCleanerRoom);
+
     return {
-        datum: overview.datum,
-        takaritando_szobak_szama: takaritandoSzobak.length,
-        szobak: takaritandoSzobak
+        takaritando_szama: takaritando.length,
+        szobak: takaritando
     };
 }
 
-async function startCleaning(id) {
-    return szobaService.updateRoomStatus(id, 'takaritas_alatt');
-}
+async function updateCleaningStatus(id, ujAllapot) {
+    const parsedId = Number(id);
+    if (!Number.isInteger(parsedId) || parsedId <= 0) {
+        throw createServiceError('Érvénytelen szoba azonosító!', 400);
+    }
 
-async function finishCleaning(id) {
-    return szobaService.updateRoomStatus(id, 'szabad');
-}
+    const currentRoom = await szobaRepository.findById(parsedId);
+    if (!currentRoom) {
+        throw createServiceError('A keresett szoba nem található!', 404);
+    }
 
-async function setCleaningStatus(id, allapot) {
-    return szobaService.updateRoomStatus(id, allapot);
+    // Logikus takarítási állapotátmenet ellenőrzése
+    if (ujAllapot === 'takaritas_alatt' && currentRoom.allapot === 'szabad') {
+        // Már tiszta/szabad szoba is áttörölhető, engedélyezett
+    }
+
+    const updated = await szobaService.updateRoomStatus(parsedId, ujAllapot);
+    return {
+        ...updated,
+        teendo: TEENDO_SZOVEG[updated.allapot] || ''
+    };
 }
 
 module.exports = {
+    TAKARITANDO_ALLAPOTOK,
     getCleaningOverview,
     getRoomsNeedingCleaning,
-    startCleaning,
-    finishCleaning,
-    setCleaningStatus
+    updateCleaningStatus
 };

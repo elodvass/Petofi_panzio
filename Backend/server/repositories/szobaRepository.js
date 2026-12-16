@@ -13,9 +13,20 @@ async function findAllWithFelszerelesek() {
         ],
         order: [
             ['szobaszam', 'ASC'],
-            [{ model: Felszereles, as: 'felszerelesek' }, 'nev', 'ASC']
+            [{ model: Felszereles, as: 'felszerelesek' }, 'id', 'ASC']
         ]
     });
+}
+
+async function findAllBasic() {
+    return Szoba.findAll({
+        attributes: ['id', 'szobaszam', 'ferohely', 'ar_per_ej', 'allapot'],
+        order: [['szobaszam', 'ASC']]
+    });
+}
+
+async function findById(id) {
+    return Szoba.findByPk(id);
 }
 
 async function findByIdWithFelszerelesek(id) {
@@ -28,7 +39,7 @@ async function findByIdWithFelszerelesek(id) {
                 through: { attributes: [] }
             }
         ],
-        order: [[{ model: Felszereles, as: 'felszerelesek' }, 'nev', 'ASC']]
+        order: [[{ model: Felszereles, as: 'felszerelesek' }, 'id', 'ASC']]
     });
 }
 
@@ -51,82 +62,39 @@ async function findBookedRoomIdsInRange(erkezes, tavozas) {
     return new Set(overlapping.map((row) => row.szoba_id));
 }
 
-async function resolveFelszerelesIds({ felszereles_idk, felszerelesek } = {}, transaction) {
-    if (felszereles_idk === undefined && felszerelesek === undefined) {
+async function verifyFelszerelesIds(felszerelesIds, transaction) {
+    if (felszerelesIds === undefined) {
         return undefined;
     }
 
-    const rawItems = [...(felszereles_idk || []), ...(felszerelesek || [])];
-    if (rawItems.length === 0) {
+    if (!Array.isArray(felszerelesIds) || felszerelesIds.length === 0) {
         return [];
     }
 
-    const numericIds = [];
-    const names = [];
+    const uniqueIds = [...new Set(felszerelesIds.map(Number))];
+    const found = await Felszereles.findAll({
+        where: { id: { [Op.in]: uniqueIds } },
+        attributes: ['id'],
+        transaction
+    });
 
-    for (const item of rawItems) {
-        if (typeof item === 'number' || (typeof item === 'string' && /^\d+$/.test(item.trim()))) {
-            const parsed = Number(item);
-            if (!Number.isInteger(parsed) || parsed <= 0) {
-                const err = new Error('Érvénytelen felszerelés azonosító!');
-                err.statusCode = 400;
-                throw err;
-            }
-            numericIds.push(parsed);
-        } else if (typeof item === 'string' && item.trim()) {
-            names.push(item.trim());
-        } else {
-            const err = new Error('Érvénytelen felszerelés elem!');
-            err.statusCode = 400;
-            throw err;
-        }
+    if (found.length !== uniqueIds.length) {
+        const err = new Error('Egy vagy több megadott felszerelés ID nem szerepel a felszerelések listájában!');
+        err.statusCode = 400;
+        throw err;
     }
 
-    const resolvedIds = new Set();
-
-    if (numericIds.length > 0) {
-        const uniqueIds = [...new Set(numericIds)];
-        const foundById = await Felszereles.findAll({
-            where: { id: { [Op.in]: uniqueIds } },
-            transaction
-        });
-        if (foundById.length !== uniqueIds.length) {
-            const err = new Error('Egy vagy több megadott felszerelés azonosító nem létezik!');
-            err.statusCode = 400;
-            throw err;
-        }
-        for (const row of foundById) {
-            resolvedIds.add(row.id);
-        }
-    }
-
-    if (names.length > 0) {
-        const uniqueNames = [...new Set(names)];
-        const foundByName = await Felszereles.findAll({
-            where: { nev: { [Op.in]: uniqueNames } },
-            transaction
-        });
-        if (foundByName.length !== uniqueNames.length) {
-            const err = new Error('Egy vagy több megadott felszerelés név nem létezik!');
-            err.statusCode = 400;
-            throw err;
-        }
-        for (const row of foundByName) {
-            resolvedIds.add(row.id);
-        }
-    }
-
-    return [...resolvedIds];
+    return uniqueIds;
 }
 
-async function createRoom({ roomData, felszereles_idk, felszerelesek }) {
+async function createRoom({ roomData, felszereles_idk }) {
     const createdId = await sequelize.transaction(async (transaction) => {
-        const resolvedIds = await resolveFelszerelesIds({ felszereles_idk, felszerelesek }, transaction);
+        const validIds = await verifyFelszerelesIds(felszereles_idk, transaction);
         const szoba = await Szoba.create(roomData, { transaction });
 
-        if (Array.isArray(resolvedIds) && resolvedIds.length > 0) {
+        if (Array.isArray(validIds) && validIds.length > 0) {
             await SzobaFelszereles.bulkCreate(
-                resolvedIds.map((felszId) => ({
+                validIds.map((felszId) => ({
                     szoba_id: szoba.id,
                     felszereles_id: felszId
                 })),
@@ -140,26 +108,26 @@ async function createRoom({ roomData, felszereles_idk, felszerelesek }) {
     return findByIdWithFelszerelesek(createdId);
 }
 
-async function updateRoom(id, { roomData, felszereles_idk, felszerelesek }) {
+async function updateRoom(id, { roomData, felszereles_idk }) {
     const updated = await sequelize.transaction(async (transaction) => {
         const szoba = await Szoba.findByPk(id, { transaction });
         if (!szoba) return false;
 
-        const resolvedIds = await resolveFelszerelesIds({ felszereles_idk, felszerelesek }, transaction);
+        const validIds = await verifyFelszerelesIds(felszereles_idk, transaction);
 
         if (Object.keys(roomData).length > 0) {
             await szoba.update(roomData, { transaction });
         }
 
-        if (resolvedIds !== undefined) {
+        if (validIds !== undefined) {
             await SzobaFelszereles.destroy({
                 where: { szoba_id: szoba.id },
                 transaction
             });
 
-            if (resolvedIds.length > 0) {
+            if (validIds.length > 0) {
                 await SzobaFelszereles.bulkCreate(
-                    resolvedIds.map((felszId) => ({
+                    validIds.map((felszId) => ({
                         szoba_id: szoba.id,
                         felszereles_id: felszId
                     })),
@@ -180,7 +148,7 @@ async function updateAllapot(id, allapot) {
     if (!szoba) return null;
 
     await szoba.update({ allapot });
-    return findByIdWithFelszerelesek(id);
+    return szoba;
 }
 
 async function deleteById(id) {
@@ -192,6 +160,8 @@ async function deleteById(id) {
 
 module.exports = {
     findAllWithFelszerelesek,
+    findAllBasic,
+    findById,
     findByIdWithFelszerelesek,
     findBySzobaszam,
     findBookedRoomIdsInRange,

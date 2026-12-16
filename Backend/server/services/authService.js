@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const felhasznaloRepository = require('../repositories/felhasznaloRepository');
 
-const AUTH_TOKEN_SECRET = process.env.AUTH_SECRET || 'petofi-panzio-auth-secret-2026';
+const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 óra
 
 function createServiceError(message, statusCode) {
     const error = new Error(message);
@@ -9,49 +9,12 @@ function createServiceError(message, statusCode) {
     return error;
 }
 
-function createAuthToken(user) {
-    const payload = Buffer.from(
-        JSON.stringify({
-            id: user.id,
-            email: user.email,
-            szerepkor: user.szerepkor,
-            iat: Date.now()
-        }),
-        'utf8'
-    ).toString('base64url');
-    const signature = crypto
-        .createHmac('sha256', AUTH_TOKEN_SECRET)
-        .update(payload)
-        .digest('base64url');
-    return `${payload}.${signature}`;
+function generateDbToken() {
+    return crypto.randomBytes(32).toString('hex');
 }
 
-function verifyAuthToken(token) {
-    if (!token || typeof token !== 'string' || !token.includes('.')) {
-        return null;
-    }
-    const parts = token.split('.');
-    if (parts.length !== 2) {
-        return null;
-    }
-    const [payload, signature] = parts;
-    const expectedSig = crypto
-        .createHmac('sha256', AUTH_TOKEN_SECRET)
-        .update(payload)
-        .digest('base64url');
-
-    const sigBuf = Buffer.from(signature);
-    const expBuf = Buffer.from(expectedSig);
-    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-        return null;
-    }
-
-    try {
-        const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-        return parsed && Number.isInteger(Number(parsed.id)) ? parsed : null;
-    } catch {
-        return null;
-    }
+function computeTokenExpiry() {
+    return new Date(Date.now() + TOKEN_TTL_MS);
 }
 
 function hashPassword(password) {
@@ -63,7 +26,6 @@ function hashPassword(password) {
 function verifyPassword(password, stored) {
     if (!stored || typeof password !== 'string') return false;
     if (!stored.includes(':')) {
-        // Egyszerű sima szöveges jelszó támogatása (ha kézzel lett beírva teszteléskor)
         return password === stored;
     }
     const [salt, key] = stored.split(':');
@@ -93,20 +55,22 @@ async function registerGuest({ nev, email, jelszo }) {
     }
 
     const hashedPassword = hashPassword(String(jelszo));
+    const token = generateDbToken();
+    const tokenLejarat = computeTokenExpiry();
 
     try {
-        // Szándékosan 'vendeg' szerepkörrel rögzítjük
         const newUser = await felhasznaloRepository.createUser({
             nev: trimmedName,
             email: normalizedEmail,
             jelszo: hashedPassword,
-            szerepkor: 'vendeg'
+            szerepkor: 'vendeg',
+            auth_token: token,
+            token_lejarat: tokenLejarat
         });
 
-        const publicUser = toPublicUser(newUser);
         return {
-            user: publicUser,
-            token: createAuthToken(publicUser)
+            user: toPublicUser(newUser),
+            token
         };
     } catch (error) {
         if (error.name === 'SequelizeUniqueConstraintError') {
@@ -129,19 +93,32 @@ async function loginUser({ email, jelszo }) {
         throw createServiceError('Hibás email cím vagy jelszó!', 401);
     }
 
-    const publicUser = toPublicUser(user);
+    const hasValidExistingToken =
+        Boolean(user.auth_token) &&
+        (!user.token_lejarat || new Date(user.token_lejarat) > new Date());
+
+    const token = hasValidExistingToken ? user.auth_token : generateDbToken();
+    const tokenLejarat = computeTokenExpiry();
+
+    await felhasznaloRepository.saveToken(user.id, token, tokenLejarat);
+
     return {
-        user: publicUser,
-        token: createAuthToken(publicUser)
+        user: toPublicUser(user),
+        token
     };
+}
+
+async function logoutUser(userId) {
+    await felhasznaloRepository.clearToken(userId);
 }
 
 module.exports = {
     hashPassword,
     verifyPassword,
-    createAuthToken,
-    verifyAuthToken,
+    generateDbToken,
+    computeTokenExpiry,
     toPublicUser,
     registerGuest,
-    loginUser
+    loginUser,
+    logoutUser
 };

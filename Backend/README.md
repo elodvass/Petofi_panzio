@@ -1,70 +1,59 @@
 # Petőfi Panzió - Backend
 
-Node.js, Express.js és Sequelize ORM (SQLite) alapú, rétegzett felépítésű backend a Petőfi Panzió projekt számára.
+Node.js, Express.js és Sequelize ORM (SQLite) alapú, rétegzett felépítésű REST API backend a Petőfi Panzió projekt számára.
+
+## Főbb architekturális jellemzők
+
+- **Adatbázisban tárolt és ellenőrzött Bearer token hitelesítés:** Bejelentkezéskor (`POST /api/auth/login`) és regisztrációkor (`POST /api/auth/register`) a token és annak lejárati ideje (`auth_token`, `token_lejarat`) elmentődik a `felhasznalok` táblába. Minden védett végpont az `Authorization: Bearer <token>` fejlécet közvetlenül az SQLite adatbázisban ellenőrzi, kijelentkezéskor (`POST /api/auth/logout`) pedig érvényteleníti.
+- **Dedikált validációs middleware-ek:** Minden bemeneti adatot (szigorú email formátum, ISO dátumok, vendégszám, pozitív egész felszerelés-ID-k, megengedett állapotok) külön Express middleware-ek ellenőriznek (`validateAuth.js`, `validateSzoba.js`, `validateEtel.js`, `validateFoglalas.js`, `validateEtkezesiRendeles.js`, `validateFelhasznalo.js`).
+- **Tiszta HTTP metódusok (`PATCH` nélkül):** Lekérdezésekhez kizárólag `GET`, létrehozáshoz és auth műveletekhez `POST`, módosításokhoz egységesen **`PUT`**, törléshez `DELETE` használatos.
+- **Karcsú, szerepkörre szabott `GET` válaszok:** Minden végpont csak a szükséges mezőket küldi vissza (a publikus szobalista például nem szivárogtat belső takarítási állapotot).
 
 ## Mappaszerkezet
 
 - `server/`
   - `server.js`: Belépési pont, Express alkalmazás, globális middleware-ek és szerverindítás.
-  - `db.js`: Sequelize adatbázis-kapcsolat az SQLite fájlhoz.
-  - `models/`: **Models (ORM)** – Sequelize adatmodellek és kapcsolatok (`Felhasznalo`, `Szoba`, `Felszereles`, `SzobaFelszereles`, `Etel`, `NapiMenu`, `Foglalas`, `EtkezesiRendeles`, `index.js`).
-  - `routes/`: **Router** – API útvonalak (`index.js`, `statusRoutes.js`, `authRoutes.js`, `felhasznaloRoutes.js`, `felszerelesRoutes.js`, `szobaRoutes.js`, `etelRoutes.js`, `napiMenuRoutes.js`, `foglalasRoutes.js`, `etkezesiRendelesRoutes.js`, `konyhaRoutes.js`, `takaritasRoutes.js`, `kimutatasRoutes.js`).
-  - `middlewares/`: **Middleware** – HTTP kérésnaplózás (`requestLogger.js`), szerepkör-alapú jogosultság-ellenőrzés (`authorizeRoles.js`), kérés-validáció (`validateAuth.js`, `validateSzoba.js`, `validateEtel.js`, `validateFoglalas.js`), 404 és központi hibakezelés (`errorHandler.js`).
-  - `controllers/`: **Controller** – HTTP kérések/válaszok kezelése (`statusController.js`, `authController.js`, `felhasznaloController.js`, `felszerelesController.js`, `szobaController.js`, `etelController.js`, `foglalasController.js`, `etkezesiRendelesController.js`, `takaritasController.js`, `kimutatasController.js`).
-  - `services/`: **Service** – Üzleti logika (`statusService.js`, `authService.js`, `felhasznaloService.js`, `felszerelesService.js`, `szobaService.js`, `etelService.js`, `foglalasService.js`, `etkezesiRendelesService.js`, `takaritasService.js`, `kimutatasService.js`).
-  - `repositories/`: **Repositories** – Adatbázis-hozzáférés Sequelize-on keresztül (`statusRepository.js`, `felhasznaloRepository.js`, `felszerelesRepository.js`, `szobaRepository.js`, `etelRepository.js`, `foglalasRepository.js`, `etkezesiRendelesRepository.js`).
-  - `seeders/`: `seed.js` – Sequelize alapú sémafrissítés és mintaadat-feltöltés (külön `.sql` fájl nélkül).
+  - `db.js`: Sequelize adatbázis-kapcsolat az SQLite fájlhoz (`DB_PATH` környezeti változó támogatással).
+  - `models/`: **Models (ORM)** – Sequelize adatmodellek és kapcsolatok (`Felhasznalo`, `Szoba`, `Felszereles`, `SzobaFelszereles`, `Etel`, `Foglalas`, `EtkezesiRendeles`, `index.js`).
+  - `routes/`: **Router** – API útvonalak (`index.js`, `statusRoutes.js`, `authRoutes.js`, `felhasznaloRoutes.js`, `felszerelesRoutes.js`, `szobaRoutes.js`, `etelRoutes.js`, `foglalasRoutes.js`, `etkezesiRendelesRoutes.js`, `konyhaRoutes.js`, `takaritasRoutes.js`, `kimutatasRoutes.js`).
+  - `middlewares/`: **Middleware** – HTTP kérésnaplózás (`requestLogger.js`), adatbázis-alapú token- és szerepkör-ellenőrzés (`authorizeRoles.js`), bemeneti validátorok (`validateAuth.js`, `validateSzoba.js`, `validateEtel.js`, `validateFoglalas.js`, `validateEtkezesiRendeles.js`, `validateFelhasznalo.js`), 404 és központi hibakezelés (`errorHandler.js`).
+  - `controllers/`: **Controller** – HTTP kérések/válaszok kezelése.
+  - `services/`: **Service** – Üzleti logika és karcsú DTO transzformációk.
+  - `repositories/`: **Repositories** – Adatbázis-hozzáférés Sequelize-on keresztül.
+  - `seeders/`: `seed.js` – Gazdag demonstrációs adatkészlet mind a 4 szerepkörhöz, 5 szobaállapothoz és 4 konyhai állapothoz.
 - `database/`
-  - `petofi_panzio.sqlite`: SQLite adatbázisfájl mind a 8 táblával és mintaadatokkal.
-- `.env.example`: Környezeti változók mintája.
+  - `petofi_panzio.sqlite`: SQLite adatbázisfájl a 7 táblával és demonstrációs adatokkal.
+- `test.http`: A `docs/user_story.md` minden pontjához hozzárendelt REST Client tesztgyűjtemény.
 
-## Adatbázis táblák (SQLite)
+## Adatbázis táblák (7 tábla – SQLite)
 
-1. `felhasznalok` – vendég (`vendeg`), konyhás (`konyhas`), takarító (`takarito`) és adminisztrátor (`admin`) fiókok
-2. `szobak` – szobák alapadatai
-3. `felszerelesek` – szobafelszerelések szótártáblája (`Wi-Fi`, `Klíma`, `Erkély`, `TV`, `Minibár`, stb.)
-4. `szoba_felszerelesek` – N:M kapcsolótábla a szobák és felszerelések között
-5. `etelek` – ételek kategóriával (`reggeli`, `ebed`, `vacsora`) és opcióval (`fix`, `A`, `B`)
-6. `napi_menuk` – napi menübeosztás (`UNIQUE(datum, kategoria, opcio)`): naponta 1 fix reggeli, 2 ebéd opció (`A`, `B`) és 1 fix vacsora
-7. `foglalasok` – pontos dátumra szóló szobafoglalások (`erkezes_datum`, `tavozas_datum`)
-8. `etkezesi_rendelesek` – étkezések kapcsolótáblája a foglalásokhoz (kategóriánként és naponta max. 5 adag)
+1. `felhasznalok` – `vendeg`, `konyhas`, `takarito` és `admin` fiókok + `auth_token`, `token_lejarat`
+2. `szobak` – szobák alapadatai 5 logikus állapottal (`szabad`, `foglalt`, `takaritast_ker`, `vendeg_elment`, `takaritas_alatt`)
+3. `felszerelesek` – szobafelszerelések törzstáblája (`id`, `nev`)
+4. `szoba_felszerelesek` – N:M kapcsolótábla a szobák és a kiválasztott felszerelés-ID-k között
+5. `etelek` – egyszerűsített étlap (`reggeli`, `ebed`, `vacsora`)
+6. `foglalasok` – pontos érkezési és távozási dátumra, valamint vendégszámra szóló szobafoglalások
+7. `etkezesi_rendelesek` – operatív napi konyhai tábla (`foglalas_id`, `etel_id`, `datum`, `napszak`, `adag`, `egysegar`, `megjegyzes`, `statusz` [`leadva` | `keszuloben` | `elkeszult` | `kiadva`], `kezelo_konyhas_id`, `kiadva_ido`)
 
-## Főbb API végpontok és jogosultságok
-
-A védett végpontok az `Authorization: Bearer <token>` (bejelentkezéskor kapott token), az `X-User-Id` vagy az `X-User-Email` fejléccel azonosítják a felhasználót és ellenőrzik a szerepkörét (`vendeg`, `konyhas`, `takarito`, `admin`).
+## Főbb API végpontok
 
 - `GET /api/status` – Adatbázis és Sequelize kapcsolat ellenőrzése (Publikus)
-- `POST /api/auth/register`, `POST /api/auth/login` – Vendég regisztráció és bejelentkezés mind a 4 szerepkörrel (`vendeg`, `konyhas`, `takarito`, `admin`)
-- `GET /api/felszerelesek` – Felszerelések listázása (Publikus)
-- `GET /api/szobak`, `GET /api/szobak/:id` – Szobák és dátum szerinti elérhetőség lekérdezése (`?erkezes=...&tavozas=...&csak_szabad=true`, `?allapot=...`) (Publikus)
-- `POST /api/szobak`, `PUT /api/szobak/:id`, `DELETE /api/szobak/:id` – Szobák hozzáadása, módosítása és törlése (Csak `admin`)
-- `GET /api/etelek`, `GET /api/etelek/:id`, `GET /api/napi-menu` – Étlap és napi menü lekérdezése (Publikus)
-- `POST /api/etelek`, `PUT /api/etelek/:id`, `DELETE /api/etelek/:id`, `PUT /api/napi-menu`, `DELETE /api/napi-menu?datum=...` – Étlap és napi menü kezelése (Csak `admin`)
-- `GET /api/foglalasok`, `GET /api/foglalasok/:id`, `POST /api/foglalasok`, `PATCH /api/foglalasok/:id/statusz` – Foglalás rögzítése, saját foglalások lekérdezése és lemondása (`vendeg`, `admin`), illetve végleges törlés `DELETE /api/foglalasok/:id` (Csak `admin`)
-- `GET /api/konyha/napi-igenyek`, `GET /api/konyha/szobak-szerint`, `GET /api/konyha/rendelesek`, `PATCH /api/konyha/rendelesek/:id/statusz` *(és `/api/etkezesi-rendelesek/*`)* – Konyhai napi étkezési igények, szobánkénti menüösszesítő és ételállapot (`keszuloben` / `elkeszult` / `kiadva`) kezelése (Csak `konyhas` és `admin`)
-- `GET /api/takaritas/szobak`, `GET /api/takaritas/takaritando`, `PATCH /api/takaritas/szobak/:id/kezdes`, `PATCH /api/takaritas/szobak/:id/kesz`, `PATCH /api/takaritas/szobak/:id/allapot` *(és `PATCH /api/szobak/:id/allapot`)* – Szobák takarítási állapotának és takarítandó szobák áttekintése, takarítás elkezdése/befejezése (Csak `takarito` és `admin`)
-- `GET /api/felhasznalok`, `GET /api/felhasznalok/:id`, `PATCH /api/felhasznalok/:id/szerepkor`, `DELETE /api/felhasznalok/:id` – Felhasználók és szerepkörök (`vendeg`, `konyhas`, `takarito`, `admin`) kezelése (Csak `admin`)
-- `GET /api/kimutatasok` – Statisztikák és bevételi/kihasználtsági kimutatások (`?mettol=...&meddig=...`) (Csak `admin`)
+- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` – Regisztráció, bejelentkezés (DB token mentéssel), aktív munkamenet ellenőrzése és kijelentkezés (DB token törléssel)
+- `GET /api/felszerelesek` – Felszerelések törzslistája (`id`, `nev`) (Publikus)
+- `GET /api/szobak?erkezes=ÉÉÉÉ-HH-NN&tavozas=ÉÉÉÉ-HH-NN&vendegek_szama=N`, `GET /api/szobak/:id` – Karcsú szobalista és szabad hely szűrés dátumra + vendégszámra (Publikus)
+- `POST /api/szobak`, `PUT /api/szobak/:id`, `PUT /api/szobak/:id/allapot`, `DELETE /api/szobak/:id` – Szobák kezelése `felszereles_idk: [1, 2, ...]` tömbbel (Csak `admin`, állapotmódosítás `takarito` + `admin`)
+- `GET /api/etelek?kategoria=...`, `GET /api/etelek/:id` – Étlap lekérdezése (Publikus)
+- `POST /api/etelek`, `PUT /api/etelek/:id`, `DELETE /api/etelek/:id` – Étlap kezelése (Csak `admin`)
+- `GET /api/foglalasok`, `GET /api/foglalasok/:id`, `POST /api/foglalasok`, `PUT /api/foglalasok/:id/statusz`, `PUT /api/foglalasok/:id/szoba-allapot` – Foglalások, lemondás és vendég szobajelzések (`vendeg`, `admin`), végleges törlés `DELETE /api/foglalasok/:id` (Csak `admin`)
+- `GET /api/konyha/napi-igenyek`, `GET /api/konyha/szobak-szerint`, `GET /api/konyha/rendelesek`, `PUT /api/konyha/rendelesek/:id/statusz` *(és `/api/etkezesi-rendelesek/*`)* – Napi konyhai rendelések és állapotkezelés (Csak `konyhas` és `admin`)
+- `GET /api/takaritas/szobak`, `GET /api/takaritas/takaritando`, `PUT /api/takaritas/szobak/:id/allapot` – 5 szobaállapot áttekintése és takarítási állapotmódosítás (Csak `takarito` és `admin`)
+- `GET /api/felhasznalok`, `GET /api/felhasznalok/:id`, `PUT /api/felhasznalok/:id/szerepkor`, `DELETE /api/felhasznalok/:id` – Felhasználók kezelése (Csak `admin`)
+- `GET /api/kimutatasok?mettol=...&meddig=...` – Bevételi és kihasználtsági kimutatások (Csak `admin`)
 
 ## Telepítés és Futtatás
 
-1. Csomagok telepítése:
-   ```bash
-   npm install
-   ```
-
-2. (Opcionális) `.env` fájl létrehozása a `.env.example` alapján:
-   ```bash
-   cp .env.example .env
-   ```
-
-3. Adatbázis:
-   - Közvetlenül a `database/petofi_panzio.sqlite` fájlt használja Sequelize ORM-mel (nincs `.sql` fájl és nem kell külön MySQL szerver).
-   - Mintaadatok frissítése (idempotens): `npm run seed`
-
-4. Szerver indítása:
-   ```bash
-   npm run dev
-   # vagy
-   npm start
-   ```
+```bash
+npm install
+npm run seed
+npm run dev
+```

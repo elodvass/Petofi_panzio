@@ -29,6 +29,16 @@ module.exports = (sequelize) => {
                 validate: {
                     isIn: [['vendeg', 'konyhas', 'takarito', 'admin']]
                 }
+            },
+            auth_token: {
+                type: DataTypes.STRING(255),
+                allowNull: true,
+                defaultValue: null
+            },
+            token_lejarat: {
+                type: DataTypes.DATE,
+                allowNull: true,
+                defaultValue: null
             }
         },
         {

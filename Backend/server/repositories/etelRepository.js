@@ -1,8 +1,14 @@
 const { Op } = require('sequelize');
-const { sequelize, Etel, NapiMenu } = require('../models');
+const { Etel } = require('../models');
 
-async function findAllOrderedById() {
+async function findAll({ kategoria } = {}) {
+    const where = {};
+    if (kategoria) {
+        where.kategoria = kategoria;
+    }
+
     return Etel.findAll({
+        where,
         order: [['id', 'ASC']]
     });
 }
@@ -39,81 +45,11 @@ async function deleteEtelById(id) {
     return deletedCount > 0;
 }
 
-async function findDailyMenusByDate(datum) {
-    return NapiMenu.findAll({
-        where: { datum },
-        include: [
-            {
-                model: Etel,
-                as: 'etel'
-            }
-        ],
-        order: [['id', 'ASC']]
-    });
-}
-
-async function findDailyMenusByDateRange(startDate, endDate) {
-    return NapiMenu.findAll({
-        where: {
-            datum: { [Op.between]: [startDate, endDate] }
-        },
-        include: [
-            {
-                model: Etel,
-                as: 'etel'
-            }
-        ],
-        order: [
-            ['datum', 'ASC'],
-            ['id', 'ASC']
-        ]
-    });
-}
-
-async function upsertDailyMenuSlots(datum, slots) {
-    return sequelize.transaction(async (transaction) => {
-        for (const slot of slots) {
-            const existing = await NapiMenu.findOne({
-                where: {
-                    datum,
-                    kategoria: slot.kategoria,
-                    opcio: slot.opcio
-                },
-                transaction
-            });
-
-            if (existing) {
-                await existing.update({ etel_id: slot.etel_id }, { transaction });
-            } else {
-                await NapiMenu.create(
-                    {
-                        datum,
-                        kategoria: slot.kategoria,
-                        opcio: slot.opcio,
-                        etel_id: slot.etel_id
-                    },
-                    { transaction }
-                );
-            }
-        }
-    });
-}
-
-async function deleteDailyMenuByDate(datum) {
-    return NapiMenu.destroy({
-        where: { datum }
-    });
-}
-
 module.exports = {
-    findAllOrderedById,
+    findAll,
     findById,
     findByIds,
     createEtel,
     updateEtel,
-    deleteEtelById,
-    findDailyMenusByDate,
-    findDailyMenusByDateRange,
-    upsertDailyMenuSlots,
-    deleteDailyMenuByDate
+    deleteEtelById
 };

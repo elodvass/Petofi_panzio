@@ -2,8 +2,8 @@ const takaritasService = require('../services/takaritasService');
 
 async function getRoomsOverview(req, res, next) {
     try {
-        const { datum, allapot } = req.query;
-        const result = await takaritasService.getCleaningOverview({ datum, allapot });
+        const { allapot } = req.query;
+        const result = await takaritasService.getCleaningOverview({ allapot });
         res.json(result);
     } catch (error) {
         if (!error.statusCode) {
@@ -15,8 +15,7 @@ async function getRoomsOverview(req, res, next) {
 
 async function getNeedsCleaning(req, res, next) {
     try {
-        const { datum } = req.query;
-        const result = await takaritasService.getRoomsNeedingCleaning({ datum });
+        const result = await takaritasService.getRoomsNeedingCleaning();
         res.json(result);
     } catch (error) {
         if (!error.statusCode) {
@@ -26,41 +25,11 @@ async function getNeedsCleaning(req, res, next) {
     }
 }
 
-async function startCleaning(req, res, next) {
-    try {
-        const szoba = await takaritasService.startCleaning(req.params.id);
-        res.json({
-            message: 'A szoba takarítása elkezdődött (takaritas_alatt).',
-            szoba
-        });
-    } catch (error) {
-        if (!error.statusCode) {
-            error.publicMessage = 'Nem sikerült elindítani a szoba takarítását.';
-        }
-        next(error);
-    }
-}
-
-async function finishCleaning(req, res, next) {
-    try {
-        const szoba = await takaritasService.finishCleaning(req.params.id);
-        res.json({
-            message: 'A szoba takarítása befejeződött, a szoba újra szabad!',
-            szoba
-        });
-    } catch (error) {
-        if (!error.statusCode) {
-            error.publicMessage = 'Nem sikerült befejezni a szoba takarítását.';
-        }
-        next(error);
-    }
-}
-
 async function updateRoomStatus(req, res, next) {
     try {
-        const szoba = await takaritasService.setCleaningStatus(req.params.id, req.body.allapot);
+        const szoba = await takaritasService.updateCleaningStatus(req.params.id, req.body.allapot);
         res.json({
-            message: 'A szoba takarítási állapota sikeresen frissítve.',
+            message: `A(z) ${szoba.szobaszam}. szoba új állapota: ${szoba.allapot}.`,
             szoba
         });
     } catch (error) {
@@ -74,7 +43,5 @@ async function updateRoomStatus(req, res, next) {
 module.exports = {
     getRoomsOverview,
     getNeedsCleaning,
-    startCleaning,
-    finishCleaning,
     updateRoomStatus
 };

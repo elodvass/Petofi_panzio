@@ -1,9 +1,7 @@
 const etkezesiRendelesRepository = require('../repositories/etkezesiRendelesRepository');
+const { ENGEDELYEZETT_RENDELES_STATUSZOK } = require('../middlewares/validateEtkezesiRendeles');
 
-const ENGEDELYEZETT_ETEL_STATUSZOK = ['keszuloben', 'elkeszult', 'kiadva'];
-const ENGEDELYEZETT_KATEGORIAK = ['reggeli', 'ebed', 'vacsora'];
-
-const KATEGORIA_SORREND = {
+const NAPSZAK_SORREND = {
     reggeli: 1,
     ebed: 2,
     vacsora: 3
@@ -30,54 +28,41 @@ function getTodayISO() {
     return `${y}-${m}-${d}`;
 }
 
-async function getMealOrders({ datum, statusz, szoba_id, kategoria, lemondott_is } = {}) {
-    let normalizedDatum;
-    if (datum !== undefined && datum !== '') {
-        normalizedDatum = String(datum).trim();
-        if (!isValidISODate(normalizedDatum)) {
-            throw createServiceError('Érvénytelen dátumformátum! Használj ÉÉÉÉ-HH-NN formátumot.', 400);
-        }
-    }
+function toKitchenOrderDto(rowModel) {
+    const r = typeof rowModel.toJSON === 'function' ? rowModel.toJSON() : rowModel;
+    return {
+        id: r.id,
+        datum: r.datum,
+        napszak: r.napszak,
+        szobaszam: r.foglalas?.szoba?.szobaszam || '',
+        etel_id: r.etel_id,
+        etel_nev: r.etel?.nev || '',
+        adag: r.adag,
+        megjegyzes: r.megjegyzes || null,
+        statusz: r.statusz,
+        kezelo_konyhas_nev: r.kezeloKonyhas?.nev || null,
+        kiadva_ido: r.kiadva_ido || null
+    };
+}
 
-    let normalizedStatusz;
-    if (statusz !== undefined && statusz !== '') {
-        normalizedStatusz = String(statusz).trim();
-        if (!ENGEDELYEZETT_ETEL_STATUSZOK.includes(normalizedStatusz)) {
-            throw createServiceError(
-                `Érvénytelen ételállapot! Megengedett értékek: ${ENGEDELYEZETT_ETEL_STATUSZOK.join(', ')}.`,
-                400
-            );
-        }
-    }
-
-    let normalizedKategoria;
-    if (kategoria !== undefined && kategoria !== '') {
-        normalizedKategoria = String(kategoria).trim();
-        if (!ENGEDELYEZETT_KATEGORIAK.includes(normalizedKategoria)) {
-            throw createServiceError(
-                `Érvénytelen kategória! Megengedett értékek: ${ENGEDELYEZETT_KATEGORIAK.join(', ')}.`,
-                400
-            );
-        }
-    }
-
-    let parsedRoomId;
-    if (szoba_id !== undefined && szoba_id !== '') {
-        parsedRoomId = Number(szoba_id);
-        if (!Number.isInteger(parsedRoomId) || parsedRoomId <= 0) {
-            throw createServiceError('Érvénytelen szoba_id paraméter!', 400);
-        }
-    }
-
-    const includeCancelled = lemondott_is === 'true' || lemondott_is === '1' || lemondott_is === true;
-
-    return etkezesiRendelesRepository.findAllDetailed({
-        datum: normalizedDatum,
-        statusz: normalizedStatusz,
-        szoba_id: parsedRoomId,
-        kategoria: normalizedKategoria,
-        includeCancelled
+async function getMealOrders({ datum, napszak, statusz, szoba_id } = {}) {
+    const rows = await etkezesiRendelesRepository.findAllDetailed({
+        datum: datum ? String(datum).trim() : undefined,
+        napszak: napszak ? String(napszak).trim() : undefined,
+        statusz: statusz ? String(statusz).trim() : undefined,
+        szoba_id: szoba_id ? Number(szoba_id) : undefined
     });
+
+    const list = rows.map(toKitchenOrderDto);
+    list.sort((a, b) => {
+        if (a.datum !== b.datum) return a.datum.localeCompare(b.datum);
+        const rankA = NAPSZAK_SORREND[a.napszak] ?? 4;
+        const rankB = NAPSZAK_SORREND[b.napszak] ?? 4;
+        if (rankA !== rankB) return rankA - rankB;
+        return String(a.szobaszam).localeCompare(String(b.szobaszam), 'hu');
+    });
+
+    return list;
 }
 
 async function getDailyMealOrders(datum) {
@@ -86,25 +71,14 @@ async function getDailyMealOrders(datum) {
         throw createServiceError('Érvénytelen dátumformátum! Használj ÉÉÉÉ-HH-NN formátumot.', 400);
     }
 
-    const rows = await etkezesiRendelesRepository.findAllDetailed({ datum: targetDate });
-    const plainRows = rows.map((r) => r.toJSON());
-
-    plainRows.sort((a, b) => {
-        const rankA = KATEGORIA_SORREND[a.etel?.kategoria] ?? 4;
-        const rankB = KATEGORIA_SORREND[b.etel?.kategoria] ?? 4;
-        if (rankA !== rankB) return rankA - rankB;
-        const roomA = String(a.foglalas?.szoba?.szobaszam || '');
-        const roomB = String(b.foglalas?.szoba?.szobaszam || '');
-        return roomA.localeCompare(roomB, 'hu');
-    });
-
-    const osszesAdag = plainRows.reduce((sum, item) => sum + Number(item.adag || 0), 0);
+    const rendelesek = await getMealOrders({ datum: targetDate });
+    const osszesAdag = rendelesek.reduce((sum, item) => sum + Number(item.adag || 0), 0);
 
     return {
         datum: targetDate,
-        osszes_rendeles: plainRows.length,
+        osszes_rendeles: rendelesek.length,
         osszes_adag: osszesAdag,
-        rendelesek: plainRows
+        rendelesek
     };
 }
 
@@ -114,46 +88,38 @@ async function getMealOrdersByRoom(datum) {
         throw createServiceError('Érvénytelen dátumformátum! Használj ÉÉÉÉ-HH-NN formátumot.', 400);
     }
 
-    const rows = await etkezesiRendelesRepository.findAllDetailed({ datum: targetDate });
-    const plainRows = rows.map((r) => r.toJSON());
-
-    const menuMap = new Map();
+    const rendelesek = await getMealOrders({ datum: targetDate });
+    const etelMap = new Map();
     const roomMap = new Map();
     let osszesAdag = 0;
 
-    for (const row of plainRows) {
+    for (const row of rendelesek) {
         const adag = Number(row.adag || 0);
         osszesAdag += adag;
 
-        const etel = row.etel;
-        if (etel) {
-            if (!menuMap.has(etel.id)) {
-                menuMap.set(etel.id, {
-                    etel_id: etel.id,
-                    nev: etel.nev,
-                    kategoria: etel.kategoria,
-                    opcio: etel.opcio,
-                    osszes_adag: 0,
-                    keszuloben_adag: 0,
-                    elkeszult_adag: 0,
-                    kiadva_adag: 0
-                });
-            }
-            const menuAgg = menuMap.get(etel.id);
-            menuAgg.osszes_adag += adag;
-            if (row.statusz === 'elkeszult') menuAgg.elkeszult_adag += adag;
-            else if (row.statusz === 'kiadva') menuAgg.kiadva_adag += adag;
-            else menuAgg.keszuloben_adag += adag;
+        if (!etelMap.has(row.etel_id)) {
+            etelMap.set(row.etel_id, {
+                etel_id: row.etel_id,
+                nev: row.etel_nev,
+                napszak: row.napszak,
+                osszes_adag: 0,
+                leadva_adag: 0,
+                keszuloben_adag: 0,
+                elkeszult_adag: 0,
+                kiadva_adag: 0
+            });
         }
+        const agg = etelMap.get(row.etel_id);
+        agg.osszes_adag += adag;
+        if (row.statusz === 'keszuloben') agg.keszuloben_adag += adag;
+        else if (row.statusz === 'elkeszult') agg.elkeszult_adag += adag;
+        else if (row.statusz === 'kiadva') agg.kiadva_adag += adag;
+        else agg.leadva_adag += adag;
 
-        const szoba = row.foglalas?.szoba;
-        const roomKey = szoba ? szoba.id : `foglalas_${row.foglalas_id}`;
+        const roomKey = row.szobaszam || 'Ismeretlen';
         if (!roomMap.has(roomKey)) {
             roomMap.set(roomKey, {
-                szoba_id: szoba?.id || null,
-                szobaszam: szoba?.szobaszam || 'Ismeretlen',
-                foglalas_id: row.foglalas_id,
-                vendeg_nev: row.foglalas?.felhasznalo?.nev || null,
+                szobaszam: roomKey,
                 osszes_adag: 0,
                 etelek: []
             });
@@ -162,38 +128,30 @@ async function getMealOrdersByRoom(datum) {
         roomAgg.osszes_adag += adag;
         roomAgg.etelek.push({
             rendeles_id: row.id,
-            etel_id: etel?.id,
-            nev: etel?.nev,
-            kategoria: etel?.kategoria,
-            opcio: etel?.opcio,
+            napszak: row.napszak,
+            nev: row.etel_nev,
             adag,
-            statusz: row.statusz
+            megjegyzes: row.megjegyzes,
+            statusz: row.statusz,
+            kezelo_konyhas_nev: row.kezelo_konyhas_nev
         });
     }
 
-    const menuOsszesito = [...menuMap.values()].sort((a, b) => {
-        const rankA = KATEGORIA_SORREND[a.kategoria] ?? 4;
-        const rankB = KATEGORIA_SORREND[b.kategoria] ?? 4;
+    const etelOsszesito = [...etelMap.values()].sort((a, b) => {
+        const rankA = NAPSZAK_SORREND[a.napszak] ?? 4;
+        const rankB = NAPSZAK_SORREND[b.napszak] ?? 4;
         if (rankA !== rankB) return rankA - rankB;
-        return String(a.opcio).localeCompare(String(b.opcio));
+        return a.nev.localeCompare(b.nev, 'hu');
     });
 
     const szobak = [...roomMap.values()].sort((a, b) =>
         String(a.szobaszam).localeCompare(String(b.szobaszam), 'hu')
     );
 
-    for (const room of szobak) {
-        room.etelek.sort((a, b) => {
-            const rankA = KATEGORIA_SORREND[a.kategoria] ?? 4;
-            const rankB = KATEGORIA_SORREND[b.kategoria] ?? 4;
-            return rankA - rankB;
-        });
-    }
-
     return {
         datum: targetDate,
         osszes_adag: osszesAdag,
-        menu_osszesito: menuOsszesito,
+        etel_osszesito: etelOsszesito,
         szobak
     };
 }
@@ -209,32 +167,35 @@ async function getMealOrderById(id) {
         throw createServiceError('A keresett étkezési rendelés nem található!', 404);
     }
 
-    return order;
+    return toKitchenOrderDto(order);
 }
 
-async function updateMealOrderStatus(id, statusz) {
+async function updateMealOrderStatus(id, statusz, konyhasUserId) {
     const parsedId = Number(id);
     if (!Number.isInteger(parsedId) || parsedId <= 0) {
         throw createServiceError('Érvénytelen étkezési rendelés azonosító!', 400);
     }
 
-    if (!statusz || !ENGEDELYEZETT_ETEL_STATUSZOK.includes(String(statusz))) {
+    if (!statusz || !ENGEDELYEZETT_RENDELES_STATUSZOK.includes(String(statusz))) {
         throw createServiceError(
-            `Érvénytelen ételállapot! Megengedett értékek: ${ENGEDELYEZETT_ETEL_STATUSZOK.join(', ')}.`,
+            `Érvénytelen ételrendelés-állapot! Megengedett értékek: ${ENGEDELYEZETT_RENDELES_STATUSZOK.join(', ')}.`,
             400
         );
     }
 
-    const updated = await etkezesiRendelesRepository.updateStatus(parsedId, String(statusz));
+    const updated = await etkezesiRendelesRepository.updateStatus(parsedId, {
+        statusz: String(statusz),
+        kezelo_konyhas_id: konyhasUserId || null
+    });
+
     if (!updated) {
         throw createServiceError('A keresett étkezési rendelés nem található!', 404);
     }
 
-    return updated;
+    return toKitchenOrderDto(updated);
 }
 
 module.exports = {
-    ENGEDELYEZETT_ETEL_STATUSZOK,
     getMealOrders,
     getDailyMealOrders,
     getMealOrdersByRoom,

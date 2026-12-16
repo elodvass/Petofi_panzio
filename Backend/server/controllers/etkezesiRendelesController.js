@@ -2,13 +2,12 @@ const etkezesiRendelesService = require('../services/etkezesiRendelesService');
 
 async function getAll(req, res, next) {
     try {
-        const { datum, statusz, szoba_id, kategoria, lemondott_is } = req.query;
+        const { datum, napszak, statusz, szoba_id } = req.query;
         const rendelesek = await etkezesiRendelesService.getMealOrders({
             datum,
+            napszak,
             statusz,
-            szoba_id,
-            kategoria,
-            lemondott_is
+            szoba_id
         });
         res.json(rendelesek);
     } catch (error) {
@@ -37,7 +36,7 @@ async function getByRoom(req, res, next) {
         res.json(result);
     } catch (error) {
         if (!error.statusCode) {
-            error.publicMessage = 'Nem sikerült lekérni a szobákhoz tartozó menüket.';
+            error.publicMessage = 'Nem sikerült lekérni a szobákhoz tartozó étkezéseket.';
         }
         next(error);
     }
@@ -59,7 +58,8 @@ async function updateStatus(req, res, next) {
     try {
         const rendeles = await etkezesiRendelesService.updateMealOrderStatus(
             req.params.id,
-            req.body?.statusz
+            req.body?.statusz,
+            req.user?.id
         );
         res.json({
             message: 'Az étkezési rendelés állapota sikeresen frissítve.',

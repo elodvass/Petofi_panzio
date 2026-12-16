@@ -1,7 +1,10 @@
 const { DataTypes } = require('sequelize');
 
+const RENDELES_STATUSZOK = ['leadva', 'keszuloben', 'elkeszult', 'kiadva'];
+const NAPSZAKOK = ['reggeli', 'ebed', 'vacsora'];
+
 module.exports = (sequelize) => {
-    return sequelize.define(
+    const EtkezesiRendeles = sequelize.define(
         'EtkezesiRendeles',
         {
             id: {
@@ -18,10 +21,6 @@ module.exports = (sequelize) => {
                 },
                 onDelete: 'CASCADE'
             },
-            datum: {
-                type: DataTypes.DATEONLY,
-                allowNull: false
-            },
             etel_id: {
                 type: DataTypes.INTEGER,
                 allowNull: false,
@@ -31,6 +30,17 @@ module.exports = (sequelize) => {
                 },
                 onDelete: 'CASCADE'
             },
+            datum: {
+                type: DataTypes.DATEONLY,
+                allowNull: false
+            },
+            napszak: {
+                type: DataTypes.ENUM(...NAPSZAKOK),
+                allowNull: false,
+                validate: {
+                    isIn: [NAPSZAKOK]
+                }
+            },
             adag: {
                 type: DataTypes.INTEGER,
                 allowNull: false,
@@ -38,16 +48,40 @@ module.exports = (sequelize) => {
                 validate: {
                     isInt: true,
                     min: 1,
-                    max: 5
+                    max: 10
                 }
             },
+            egysegar: {
+                type: DataTypes.INTEGER,
+                allowNull: false
+            },
+            megjegyzes: {
+                type: DataTypes.STRING(255),
+                allowNull: true,
+                defaultValue: null
+            },
             statusz: {
-                type: DataTypes.ENUM('keszuloben', 'elkeszult', 'kiadva'),
+                type: DataTypes.ENUM(...RENDELES_STATUSZOK),
                 allowNull: false,
-                defaultValue: 'keszuloben',
+                defaultValue: 'leadva',
                 validate: {
-                    isIn: [['keszuloben', 'elkeszult', 'kiadva']]
+                    isIn: [RENDELES_STATUSZOK]
                 }
+            },
+            kezelo_konyhas_id: {
+                type: DataTypes.INTEGER,
+                allowNull: true,
+                defaultValue: null,
+                references: {
+                    model: 'felhasznalok',
+                    key: 'id'
+                },
+                onDelete: 'SET NULL'
+            },
+            kiadva_ido: {
+                type: DataTypes.DATE,
+                allowNull: true,
+                defaultValue: null
             }
         },
         {
@@ -55,4 +89,8 @@ module.exports = (sequelize) => {
             timestamps: false
         }
     );
+
+    EtkezesiRendeles.RENDELES_STATUSZOK = RENDELES_STATUSZOK;
+    EtkezesiRendeles.NAPSZAKOK = NAPSZAKOK;
+    return EtkezesiRendeles;
 };

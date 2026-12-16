@@ -2,8 +2,8 @@ const szobaService = require('../services/szobaService');
 
 async function getAll(req, res, next) {
     try {
-        const { erkezes, tavozas, csak_szabad, allapot } = req.query;
-        const szobak = await szobaService.getAllRooms({ erkezes, tavozas, csak_szabad, allapot });
+        const { erkezes, tavozas, vendegek_szama } = req.query;
+        const szobak = await szobaService.getAllRooms({ erkezes, tavozas, vendegek_szama });
         res.json(szobak);
     } catch (error) {
         if (!error.statusCode) {

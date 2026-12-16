@@ -1,7 +1,15 @@
 const { DataTypes } = require('sequelize');
 
+const SZOBA_ALLAPOTOK = [
+    'szabad',
+    'foglalt',
+    'takaritast_ker',
+    'vendeg_elment',
+    'takaritas_alatt'
+];
+
 module.exports = (sequelize) => {
-    return sequelize.define(
+    const Szoba = sequelize.define(
         'Szoba',
         {
             id: {
@@ -27,11 +35,11 @@ module.exports = (sequelize) => {
                 allowNull: false
             },
             allapot: {
-                type: DataTypes.ENUM('szabad', 'foglalt', 'takaritas_alatt'),
+                type: DataTypes.ENUM(...SZOBA_ALLAPOTOK),
                 allowNull: false,
                 defaultValue: 'szabad',
                 validate: {
-                    isIn: [['szabad', 'foglalt', 'takaritas_alatt']]
+                    isIn: [SZOBA_ALLAPOTOK]
                 }
             }
         },
@@ -40,4 +48,7 @@ module.exports = (sequelize) => {
             timestamps: false
         }
     );
+
+    Szoba.SZOBA_ALLAPOTOK = SZOBA_ALLAPOTOK;
+    return Szoba;
 };

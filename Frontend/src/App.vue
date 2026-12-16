@@ -16,11 +16,28 @@ const addDaysISO = (baseDate, days) => {
   return formatDateISO(dt)
 }
 
+const enumerateStayDates = (startISO, endISO, maxDays = 10) => {
+  if (!startISO || !endISO || startISO >= endISO) return []
+  const dates = []
+  const [sy, sm, sd] = startISO.split('-').map(Number)
+  const [ey, em, ed] = endISO.split('-').map(Number)
+  const cursor = new Date(Date.UTC(sy, sm - 1, sd))
+  const endUtc = new Date(Date.UTC(ey, em - 1, ed))
+  while (cursor <= endUtc && dates.length < maxDays) {
+    const y = cursor.getUTCFullYear()
+    const m = String(cursor.getUTCMonth() + 1).padStart(2, '0')
+    const d = String(cursor.getUTCDate()).padStart(2, '0')
+    dates.push(`${y}-${m}-${d}`)
+    cursor.setUTCDate(cursor.getUTCDate() + 1)
+  }
+  return dates
+}
+
 const todayISO = formatDateISO(new Date())
 const tomorrowISO = addDaysISO(new Date(), 1)
 const inThreeDaysISO = addDaysISO(new Date(), 3)
 
-// Állapotok
+// Hitelesítési állapotok (adatbázisban tárolt Bearer tokennel)
 const currentUser = ref(null)
 const authToken = ref('')
 const showAuthModal = ref(false)
@@ -33,37 +50,35 @@ const authError = ref('')
 const authSuccess = ref('')
 const authLoading = ref(false)
 
-// Panzió adatok
+// Panzió adatok (karcsú publikus DTO-k)
 const szobak = ref([])
 const felszerelesek = ref([])
+const etelek = ref([])
+const etlapFilter = ref('') // '' | 'reggeli' | 'ebed' | 'vacsora'
 const loadingData = ref(true)
+const loadingEtelek = ref(true)
 const bookingNotice = ref('')
 
-// Dátum szerinti szobakereső
+// Dátum + vendégszám szerinti szobakereső
 const searchDates = ref({
   erkezes: tomorrowISO,
-  tavozas: inThreeDaysISO
+  tavozas: inThreeDaysISO,
+  vendegek_szama: 2,
 })
 const dateSearchError = ref('')
 const dateFilterActive = ref(false)
 
-// Napi menü szekció
-const selectedMenuDate = ref(todayISO)
-const dailyMenu = ref(null)
-const loadingDailyMenu = ref(false)
-
-// Foglalási modal és étkezés-választó (max 5 adag / kategória / nap)
+// Foglalási modal és egyszerűsített étkezés-választó (reggeli / ebéd / vacsora)
 const showBookingModal = ref(false)
 const selectedRoom = ref(null)
 const bookingForm = ref({
   erkezes_datum: tomorrowISO,
   tavozas_datum: inThreeDaysISO,
-  vendegek_szama: 1
+  vendegek_szama: 2,
 })
-const bookingDailyMenus = ref([])
-const loadingBookingMenus = ref(false)
-// Kulcs: `${datum}|${etel_id}` -> darabszám (0..5)
+// Kulcs: `${datum}|${etel_id}` -> darabszám (0..10)
 const mealQuantities = ref({})
+const mealDietaryNote = ref('')
 const bookingError = ref('')
 const bookingSuccess = ref('')
 const bookingSubmitting = ref(false)
@@ -78,18 +93,27 @@ const kitchenSummary = ref(null)
 const loadingKitchen = ref(false)
 const kitchenError = ref('')
 
-// Takarítói pult állapotok (csak takarító + admin)
-const cleaningDate = ref(todayISO)
-const cleaningFilter = ref('') // '' | 'takaritando' | 'szabad' | 'takaritas_alatt' | 'foglalt'
+// Takarítói pult állapotok (csak takarító + admin, 5 szobaállapot)
+const cleaningFilter = ref('') // '' | 'takaritando' | 'vendeg_elment' | 'takaritast_ker' | 'takaritas_alatt' | 'foglalt' | 'szabad'
 const cleaningOverview = ref(null)
 const loadingCleaning = ref(false)
 const cleaningError = ref('')
 
-// Admin pult állapotok (felhasználók szerepkörei + kimutatások)
+// Admin pult állapotok (szobakezelés felszerelés ID-kkal, szerepkörök, kimutatások)
 const adminUsers = ref([])
 const adminReport = ref(null)
 const loadingAdmin = ref(false)
 const adminError = ref('')
+const adminRoomSuccess = ref('')
+const editingRoomId = ref(null)
+const adminRoomForm = ref({
+  szobaszam: '',
+  ferohely: 2,
+  ar_per_ej: 22000,
+  leiras: '',
+  allapot: 'szabad',
+  felszereles_idk: [],
+})
 
 // Szerepkör segédek
 const isAdmin = computed(() => currentUser.value?.szerepkor === 'admin')
@@ -101,29 +125,53 @@ const canBook = computed(
   () => !currentUser.value || currentUser.value.szerepkor === 'vendeg' || isAdmin.value,
 )
 
-// Hitelesítési fejlécek összeállítása védett végpontokhoz
+// Szűrt étlap és kategóriákra bontott ételek
+const filteredEtelek = computed(() => {
+  if (!etlapFilter.value) return etelek.value
+  return etelek.value.filter((item) => item.kategoria === etlapFilter.value)
+})
+
+const bookingStayDates = computed(() =>
+  enumerateStayDates(bookingForm.value.erkezes_datum, bookingForm.value.tavozas_datum),
+)
+
+const mealsByCategory = computed(() => ({
+  reggeli: etelek.value.filter((e) => e.kategoria === 'reggeli'),
+  ebed: etelek.value.filter((e) => e.kategoria === 'ebed'),
+  vacsora: etelek.value.filter((e) => e.kategoria === 'vacsora'),
+}))
+
+// Hitelesítési fejléc összeállítása kizárólag az adatbázisban ellenőrzött Bearer tokennel
 const getAuthHeaders = (extra = {}) => {
   const headers = { ...extra }
   if (authToken.value) {
     headers.Authorization = `Bearer ${authToken.value}`
-  } else if (currentUser.value?.id) {
-    headers['X-User-Id'] = String(currentUser.value.id)
-  } else if (currentUser.value?.email) {
-    headers['X-User-Email'] = String(currentUser.value.email)
   }
   return headers
 }
 
 // API alap URL (helyben Vite proxy -> localhost:3000, code-server proxy alatt /proxy/3000/api)
-const API_URL = import.meta.env.VITE_API_URL || (
-  window.location.pathname.startsWith('/absproxy/') || window.location.pathname.startsWith('/proxy/')
+const API_URL =
+  import.meta.env.VITE_API_URL ||
+  (window.location.pathname.startsWith('/absproxy/') || window.location.pathname.startsWith('/proxy/')
     ? '/proxy/3000/api'
-    : '/api'
-)
+    : '/api')
+
+const clearSessionStorage = () => {
+  currentUser.value = null
+  authToken.value = ''
+  bookings.value = []
+  kitchenSummary.value = null
+  cleaningOverview.value = null
+  adminUsers.value = []
+  adminReport.value = null
+  localStorage.removeItem('petofi_user')
+  localStorage.removeItem('petofi_token')
+}
 
 // Szerepkör-függő adatok betöltése bejelentkezett felhasználónak
 const loadRoleSpecificData = async () => {
-  if (!currentUser.value) return
+  if (!currentUser.value || !authToken.value) return
   const tasks = []
   if (currentUser.value.szerepkor === 'vendeg' || currentUser.value.szerepkor === 'admin') {
     tasks.push(loadBookings())
@@ -140,69 +188,79 @@ const loadRoleSpecificData = async () => {
   await Promise.all(tasks)
 }
 
-// Felhasználó betöltése localStorage-ból
+// Mentett token ellenőrzése az adatbázisban (GET /api/auth/me) induláskor
 onMounted(async () => {
-  const savedUser = localStorage.getItem('petofi_user')
   const savedToken = localStorage.getItem('petofi_token')
   if (savedToken) {
     authToken.value = savedToken
-  }
-  if (savedUser) {
     try {
-      const parsed = JSON.parse(savedUser)
-      if (parsed?.szerepkor === 'dolgozo') {
-        parsed.szerepkor = 'konyhas'
-        localStorage.setItem('petofi_user', JSON.stringify(parsed))
-      }
-      currentUser.value = parsed
-      if (currentUser.value?.nev) {
+      const meRes = await fetch(`${API_URL}/auth/me`, {
+        headers: { Authorization: `Bearer ${savedToken}` },
+      })
+      if (meRes.ok) {
+        const meData = await meRes.json()
+        currentUser.value = meData.user
+        localStorage.setItem('petofi_user', JSON.stringify(meData.user))
         logFrontendState(
           'AUTH',
-          `Mentett munkamenet betöltve: ${currentUser.value.nev} (${currentUser.value.szerepkor || 'vendeg'})`,
+          `Adatbázis token hitelesítve: ${meData.user.nev} (${meData.user.szerepkor})`,
           'info',
           { icon: '👤' },
         )
+      } else {
+        clearSessionStorage()
       }
     } catch (e) {
-      localStorage.removeItem('petofi_user')
-      localStorage.removeItem('petofi_token')
+      clearSessionStorage()
     }
+  } else {
+    localStorage.removeItem('petofi_user')
   }
-  await Promise.all([
-    loadRoomsAndAmenities(),
-    loadDailyMenu(selectedMenuDate.value)
-  ])
+
+  await Promise.all([loadRoomsAndAmenities(), loadEtelek()])
   if (currentUser.value) {
     await loadRoleSpecificData()
   }
 })
 
-// Szobák (+ felszerelések) és opcionálisan dátum szerinti szabad helyek lekérdezése
-const loadRoomsAndAmenities = async (withDates = false, triggeredByUser = false) => {
+// Szobák (+ felszerelés törzsadatok) lekérdezése dátum és vendégszám szűrővel
+const loadRoomsAndAmenities = async (withFilter = false, triggeredByUser = false) => {
   loadingData.value = true
   dateSearchError.value = ''
   if (triggeredByUser) {
-    if (withDates) {
+    if (withFilter) {
       logBrowserAction(
         'KERESÉS',
-        `Elérhetőség ellenőrzése (${searchDates.value.erkezes || '?'} – ${searchDates.value.tavozas || '?'})`,
+        `Szabad szobák keresése (${searchDates.value.erkezes} – ${searchDates.value.tavozas}, ${searchDates.value.vendegek_szama} fő)`,
       )
     } else {
-      logBrowserAction('KERESÉS', 'Dátumszűrő törlése')
+      logBrowserAction('KERESÉS', 'Keresési szűrő törlése')
     }
   }
   try {
     let szobaUrl = `${API_URL}/szobak`
-    if (withDates && searchDates.value.erkezes && searchDates.value.tavozas) {
+    if (withFilter) {
+      if (!searchDates.value.erkezes || !searchDates.value.tavozas) {
+        dateSearchError.value = 'Kérjük, add meg az érkezés és a távozás pontos dátumát!'
+        loadingData.value = false
+        return
+      }
       if (searchDates.value.erkezes >= searchDates.value.tavozas) {
         dateSearchError.value = 'A távozás dátumának későbbre kell esnie az érkezés dátumánál!'
         logFrontendState('VALID', dateSearchError.value, 'warn')
         loadingData.value = false
         return
       }
+      const guests = Number(searchDates.value.vendegek_szama) || 1
+      if (guests < 1) {
+        dateSearchError.value = 'A vendégek száma legalább 1 fő kell legyen!'
+        loadingData.value = false
+        return
+      }
       const params = new URLSearchParams({
         erkezes: searchDates.value.erkezes,
-        tavozas: searchDates.value.tavozas
+        tavozas: searchDates.value.tavozas,
+        vendegek_szama: String(guests),
       })
       szobaUrl = `${API_URL}/szobak?${params.toString()}`
       dateFilterActive.value = true
@@ -212,7 +270,7 @@ const loadRoomsAndAmenities = async (withDates = false, triggeredByUser = false)
 
     const [szobaRes, felszRes] = await Promise.all([
       fetch(szobaUrl),
-      fetch(`${API_URL}/felszerelesek`)
+      fetch(`${API_URL}/felszerelesek`),
     ])
 
     if (szobaRes.ok) {
@@ -233,37 +291,43 @@ const loadRoomsAndAmenities = async (withDates = false, triggeredByUser = false)
   }
 }
 
-// Napi menü lekérdezése egy adott napra
-const loadDailyMenu = async (datum, triggeredByUser = false) => {
-  if (triggeredByUser) {
-    logBrowserAction('MENÜ', `Napi menü dátum választása: ${datum}`)
-  }
-  loadingDailyMenu.value = true
+// Egyszerűsített étlap lekérdezése (reggeli / ebéd / vacsora)
+const loadEtelek = async () => {
+  loadingEtelek.value = true
   try {
-    const res = await fetch(`${API_URL}/napi-menu?datum=${encodeURIComponent(datum)}`)
+    const res = await fetch(`${API_URL}/etelek`)
     if (res.ok) {
-      dailyMenu.value = await res.json()
+      etelek.value = await res.json()
     }
   } catch (err) {
     if (!isRequestLogged(err)) {
-      console.warn('Napi menü lekérdezési hiba:', err)
+      console.warn('Étlap lekérdezési hiba:', err)
     }
   } finally {
-    loadingDailyMenu.value = false
+    loadingEtelek.value = false
   }
+}
+
+const setEtlapFilter = (kat) => {
+  etlapFilter.value = kat
+  logBrowserAction('ÉTLAP', `Étlap kategória szűrés: ${kat || 'összes'}`)
 }
 
 // Foglalások lekérdezése (admin mindent lát, vendég a sajátjait)
 const loadBookings = async () => {
-  if (!currentUser.value || (currentUser.value.szerepkor !== 'vendeg' && currentUser.value.szerepkor !== 'admin')) {
+  if (
+    !currentUser.value ||
+    (currentUser.value.szerepkor !== 'vendeg' && currentUser.value.szerepkor !== 'admin')
+  ) {
     bookings.value = []
     return
   }
   loadingBookings.value = true
   try {
-    const url = currentUser.value.szerepkor === 'admin'
-      ? `${API_URL}/foglalasok`
-      : `${API_URL}/foglalasok?felhasznalo_id=${currentUser.value.id}`
+    const url =
+      currentUser.value.szerepkor === 'admin'
+        ? `${API_URL}/foglalasok`
+        : `${API_URL}/foglalasok?felhasznalo_id=${currentUser.value.id}`
     const res = await fetch(url, { headers: getAuthHeaders() })
     if (res.ok) {
       bookings.value = await res.json()
@@ -277,7 +341,7 @@ const loadBookings = async () => {
   }
 }
 
-// Konyhás pult: napi menü- és szobánkénti étkezési rendelések lekérdezése
+// Konyhás pult: napi étel- és szobaösszesítő lekérdezése
 const loadKitchenData = async (triggeredByUser = false) => {
   if (!isKitchenOrAdmin.value) return
   if (triggeredByUser) {
@@ -302,13 +366,13 @@ const loadKitchenData = async (triggeredByUser = false) => {
   }
 }
 
-// Konyhás pult: étel állapotának módosítása (keszuloben / elkeszult / kiadva)
+// Konyhás pult: ételrendelés állapotának módosítása PUT kéréssel (leadva / keszuloben / elkeszult / kiadva)
 const updateMealStatus = async (rendelesId, statusz) => {
   logBrowserAction('KONYHA', `Ételrendelés (#${rendelesId}) állapot váltása -> ${statusz}`)
   kitchenError.value = ''
   try {
     const res = await fetch(`${API_URL}/konyha/rendelesek/${rendelesId}/statusz`, {
-      method: 'PATCH',
+      method: 'PUT',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ statusz }),
     })
@@ -317,41 +381,44 @@ const updateMealStatus = async (rendelesId, statusz) => {
       throw new Error(data.message || 'Nem sikerült frissíteni az étel állapotát.')
     }
     logFrontendState('KONYHA', `Ételrendelés (#${rendelesId}) állapota: ${statusz}`, 'success')
-    await loadKitchenData()
+    await Promise.all([loadKitchenData(), canBook.value ? loadBookings() : Promise.resolve()])
   } catch (err) {
     kitchenError.value = err.message
   }
 }
 
-// Takarítói pult: szobák takarítási áttekintése
+// Takarítói pult: 5 szobaállapot áttekintése
 const loadCleaningData = async (triggeredByUser = false) => {
   if (!isCleanerOrAdmin.value) return
   if (triggeredByUser) {
-    logBrowserAction('TAKARÍTÁS', `Takarítási áttekintő frissítése (${cleaningDate.value})`)
+    logBrowserAction('TAKARÍTÁS', `Takarítási áttekintő frissítése (${cleaningFilter.value || 'összes'})`)
   }
   loadingCleaning.value = true
   cleaningError.value = ''
   try {
-    const params = new URLSearchParams({ datum: cleaningDate.value })
-    if (cleaningFilter.value && cleaningFilter.value !== 'takaritando') {
-      params.set('allapot', cleaningFilter.value)
-    }
-    const endpoint =
-      cleaningFilter.value === 'takaritando'
-        ? `${API_URL}/takaritas/takaritando?datum=${encodeURIComponent(cleaningDate.value)}`
-        : `${API_URL}/takaritas/szobak?${params.toString()}`
-    const res = await fetch(endpoint, { headers: getAuthHeaders() })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      throw new Error(data.message || 'Nem sikerült lekérni a takarítási adatokat.')
-    }
     if (cleaningFilter.value === 'takaritando') {
+      const [allRes, prioRes] = await Promise.all([
+        fetch(`${API_URL}/takaritas/szobak`, { headers: getAuthHeaders() }),
+        fetch(`${API_URL}/takaritas/takaritando`, { headers: getAuthHeaders() }),
+      ])
+      const allData = await allRes.json().catch(() => ({}))
+      const prioData = await prioRes.json().catch(() => ({}))
+      if (!prioRes.ok) {
+        throw new Error(prioData.message || 'Nem sikerült lekérni a takarítandó szobákat.')
+      }
       cleaningOverview.value = {
-        datum: data.datum,
-        osszesito: cleaningOverview.value?.osszesito || null,
-        szobak: data.szobak || [],
+        osszesito: allData.osszesito || null,
+        szobak: prioData.szobak || [],
       }
     } else {
+      const url = cleaningFilter.value
+        ? `${API_URL}/takaritas/szobak?allapot=${encodeURIComponent(cleaningFilter.value)}`
+        : `${API_URL}/takaritas/szobak`
+      const res = await fetch(url, { headers: getAuthHeaders() })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.message || 'Nem sikerült lekérni a takarítási adatokat.')
+      }
       cleaningOverview.value = data
     }
   } catch (err) {
@@ -361,34 +428,57 @@ const loadCleaningData = async (triggeredByUser = false) => {
   }
 }
 
-// Takarítói pult: takarítás elkezdése / befejezése
-const changeCleaningState = async (szoba, action) => {
-  const endpoint =
-    action === 'kezdes'
-      ? `${API_URL}/takaritas/szobak/${szoba.id}/kezdes`
-      : `${API_URL}/takaritas/szobak/${szoba.id}/kesz`
-  logBrowserAction(
-    'TAKARÍTÁS',
-    `${szoba.szobaszam}. szoba: ${action === 'kezdes' ? 'takarítás elkezdése' : 'takarítás befejezése'}`,
-  )
+// Takarítói pult: szoba állapotának módosítása PUT kéréssel
+const changeCleaningState = async (szoba, ujAllapot) => {
+  logBrowserAction('TAKARÍTÁS', `${szoba.szobaszam}. szoba állapot váltása -> ${ujAllapot}`)
   cleaningError.value = ''
   try {
-    const res = await fetch(endpoint, {
-      method: 'PATCH',
-      headers: getAuthHeaders(),
+    const res = await fetch(`${API_URL}/takaritas/szobak/${szoba.id}/allapot`, {
+      method: 'PUT',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ allapot: ujAllapot }),
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) {
-      throw new Error(data.message || 'Nem sikerült módosítani a szoba takarítási állapotát.')
+      throw new Error(data.message || 'Nem sikerült módosítani a szoba állapotát.')
     }
     logFrontendState('TAKARÍTÁS', data.message || 'Szobaállapot frissítve', 'success')
-    await Promise.all([loadCleaningData(), loadRoomsAndAmenities(dateFilterActive.value)])
+    await Promise.all([loadCleaningData(), canBook.value ? loadBookings() : Promise.resolve()])
   } catch (err) {
     cleaningError.value = err.message
   }
 }
 
-// Admin pult: felhasználók és kimutatás lekérdezése
+// Vendég / Admin jelzése a szoba állapotáról (takaritast_ker | vendeg_elment)
+const signalGuestRoomState = async (booking, ujAllapot) => {
+  logBrowserAction('FOGLALÁS', `${booking.szobaszam}. szoba jelzés küldése -> ${ujAllapot}`)
+  try {
+    const res = await fetch(`${API_URL}/foglalasok/${booking.id}/szoba-allapot`, {
+      method: 'PUT',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ allapot: ujAllapot }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data.message || 'Nem sikerült rögzíteni a szobajelzést.')
+    }
+    bookingNotice.value = data.message || 'Szobaállapot-jelzés rögzítve!'
+    setTimeout(() => {
+      bookingNotice.value = ''
+    }, 4000)
+    await Promise.all([
+      loadBookings(),
+      isCleanerOrAdmin.value ? loadCleaningData() : Promise.resolve(),
+    ])
+  } catch (err) {
+    bookingNotice.value = err.message
+    setTimeout(() => {
+      bookingNotice.value = ''
+    }, 4000)
+  }
+}
+
+// Admin pult: felhasználók és kimutatások lekérdezése
 const loadAdminData = async () => {
   if (!isAdmin.value) return
   loadingAdmin.value = true
@@ -411,13 +501,14 @@ const loadAdminData = async () => {
   }
 }
 
+// Admin: szerepkör módosítása PUT kéréssel
 const changeUserRoleAdmin = async (user, newRole) => {
   if (!isAdmin.value || user.szerepkor === newRole) return
   logBrowserAction('ADMIN', `Szerepkör módosítása: ${user.email} -> ${newRole}`)
   adminError.value = ''
   try {
     const res = await fetch(`${API_URL}/felhasznalok/${user.id}/szerepkor`, {
-      method: 'PATCH',
+      method: 'PUT',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ szerepkor: newRole }),
     })
@@ -431,31 +522,104 @@ const changeUserRoleAdmin = async (user, newRole) => {
   }
 }
 
-// Napi menük betöltése a foglalási modal dátumtartományához
-const loadBookingMenus = async () => {
-  const { erkezes_datum, tavozas_datum } = bookingForm.value
-  if (!erkezes_datum || !tavozas_datum || erkezes_datum >= tavozas_datum) {
-    bookingDailyMenus.value = []
-    return
+// Admin: szobakezelés felszerelés ID-k (felszereles_idk) kiválasztásával
+const resetAdminRoomForm = () => {
+  editingRoomId.value = null
+  adminRoomForm.value = {
+    szobaszam: '',
+    ferohely: 2,
+    ar_per_ej: 22000,
+    leiras: '',
+    allapot: 'szabad',
+    felszereles_idk: [],
+  }
+}
+
+const startEditRoomAdmin = (room) => {
+  editingRoomId.value = room.id
+  adminRoomErrorClear()
+  adminRoomForm.value = {
+    szobaszam: room.szobaszam,
+    ferohely: room.ferohely,
+    ar_per_ej: Number(room.ar_per_ej),
+    leiras: room.leiras || '',
+    allapot: 'szabad',
+    felszereles_idk: (room.felszerelesek || []).map((f) => Number(f.id)),
+  }
+  logBrowserAction('ADMIN', `${room.szobaszam}. szoba betöltése szerkesztésre`)
+}
+
+const adminRoomErrorClear = () => {
+  adminError.value = ''
+  adminRoomSuccess.value = ''
+}
+
+const saveAdminRoom = async () => {
+  if (!isAdmin.value) return
+  adminRoomErrorClear()
+  const isEdit = Boolean(editingRoomId.value)
+  const url = isEdit ? `${API_URL}/szobak/${editingRoomId.value}` : `${API_URL}/szobak`
+  const method = isEdit ? 'PUT' : 'POST'
+  const payload = {
+    szobaszam: String(adminRoomForm.value.szobaszam).trim(),
+    ferohely: Number(adminRoomForm.value.ferohely),
+    ar_per_ej: Number(adminRoomForm.value.ar_per_ej),
+    leiras: String(adminRoomForm.value.leiras).trim(),
+    allapot: adminRoomForm.value.allapot,
+    felszereles_idk: adminRoomForm.value.felszereles_idk.map(Number),
   }
 
-  loadingBookingMenus.value = true
+  logBrowserAction(
+    'ADMIN',
+    `${isEdit ? 'Szoba módosítása' : 'Új szoba felvétele'}: ${payload.szobaszam} (felszereles_idk: [${payload.felszereles_idk.join(', ')}])`,
+  )
+
   try {
-    const params = new URLSearchParams({
-      erkezes: erkezes_datum,
-      tavozas: tavozas_datum
+    const res = await fetch(url, {
+      method,
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
     })
-    const res = await fetch(`${API_URL}/napi-menu?${params.toString()}`)
-    if (res.ok) {
-      const data = await res.json()
-      bookingDailyMenus.value = data.napok || []
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data.message || 'Nem sikerült menteni a szobát.')
     }
+    adminRoomSuccess.value = data.message || 'Szoba sikeresen mentve!'
+    resetAdminRoomForm()
+    await Promise.all([
+      loadRoomsAndAmenities(dateFilterActive.value),
+      loadCleaningData(),
+      loadAdminData(),
+    ])
   } catch (err) {
-    if (!isRequestLogged(err)) {
-      console.warn('Foglalási menük betöltési hiba:', err)
+    adminError.value = err.message
+  }
+}
+
+const deleteRoomAdmin = async (room) => {
+  if (!isAdmin.value) return
+  adminRoomErrorClear()
+  logBrowserAction('ADMIN', `${room.szobaszam}. szoba törlése`)
+  try {
+    const res = await fetch(`${API_URL}/szobak/${room.id}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data.message || 'Nem sikerült törölni a szobát.')
     }
-  } finally {
-    loadingBookingMenus.value = false
+    adminRoomSuccess.value = data.message || 'Szoba törölve!'
+    if (editingRoomId.value === room.id) {
+      resetAdminRoomForm()
+    }
+    await Promise.all([
+      loadRoomsAndAmenities(dateFilterActive.value),
+      loadCleaningData(),
+      loadAdminData(),
+    ])
+  } catch (err) {
+    adminError.value = err.message
   }
 }
 
@@ -468,40 +632,20 @@ watch(
         `Foglalási időszak módosítva: ${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum}`,
       )
       mealQuantities.value = {}
-      loadBookingMenus()
     }
-  }
+  },
 )
 
-// Adag lekérdezése egy adott nap + étel pároshoz
+// Adag lekérdezése és módosítása (0..10 adag / tétel / nap)
 const getMealQty = (datum, etelId) => {
   return mealQuantities.value[`${datum}|${etelId}`] || 0
 }
 
-// Egy nap adott kategóriájának összesített adagszáma (ebédnél A + B együtt!)
-const getCategoryTotalForDay = (dayMenu, kategoria) => {
-  if (kategoria === 'reggeli' && dayMenu.reggeli) {
-    return getMealQty(dayMenu.datum, dayMenu.reggeli.id)
-  }
-  if (kategoria === 'vacsora' && dayMenu.vacsora) {
-    return getMealQty(dayMenu.datum, dayMenu.vacsora.id)
-  }
-  if (kategoria === 'ebed') {
-    return (dayMenu.ebed || []).reduce((sum, item) => sum + getMealQty(dayMenu.datum, item.id), 0)
-  }
-  return 0
-}
-
-const changeMealQty = (dayMenu, etel, delta) => {
-  const key = `${dayMenu.datum}|${etel.id}`
+const changeMealQty = (datum, etel, delta) => {
+  const key = `${datum}|${etel.id}`
   const current = mealQuantities.value[key] || 0
   const next = current + delta
-  if (next < 0) return
-
-  if (delta > 0) {
-    const categoryTotal = getCategoryTotalForDay(dayMenu, etel.kategoria)
-    if (categoryTotal + delta > 5) return
-  }
+  if (next < 0 || next > 10) return
 
   if (next === 0) {
     delete mealQuantities.value[key]
@@ -509,10 +653,7 @@ const changeMealQty = (dayMenu, etel, delta) => {
     mealQuantities.value[key] = next
   }
 
-  logBrowserAction(
-    'ÉTKEZÉS',
-    `${dayMenu.datum} – ${etel.nev} (${etel.kategoria}): ${current} -> ${next} adag`,
-  )
+  logBrowserAction('ÉTKEZÉS', `${datum} – ${etel.nev} (${etel.kategoria}): ${current} -> ${next} adag`)
 }
 
 // Modál ablakok kezelése naplózással
@@ -545,7 +686,7 @@ const closeBookingModal = () => {
   logBrowserAction('UI', 'Foglalási ablak bezárása')
 }
 
-// Bejelentkezés
+// Bejelentkezés (adatbázisba mentett token fogadása)
 const handleLogin = async () => {
   authError.value = ''
   authSuccess.value = ''
@@ -556,7 +697,7 @@ const handleLogin = async () => {
     const res = await fetch(`${API_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(loginForm.value)
+      body: JSON.stringify(loginForm.value),
     })
     const data = await res.json()
 
@@ -578,7 +719,7 @@ const handleLogin = async () => {
       showAuthModal.value = false
       authSuccess.value = ''
       loginForm.value = { email: '', jelszo: '' }
-    }, 1000)
+    }, 900)
   } catch (err) {
     authError.value = err.message
   } finally {
@@ -586,7 +727,7 @@ const handleLogin = async () => {
   }
 }
 
-// Vendég regisztráció (Kifejezetten csak vendég!)
+// Vendég regisztráció (szigorú email validációval és DB tokennel)
 const handleRegister = async () => {
   authError.value = ''
   authSuccess.value = ''
@@ -600,7 +741,7 @@ const handleRegister = async () => {
     const res = await fetch(`${API_URL}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(registerForm.value)
+      body: JSON.stringify(registerForm.value),
     })
     const data = await res.json()
 
@@ -622,7 +763,7 @@ const handleRegister = async () => {
       showAuthModal.value = false
       authSuccess.value = ''
       registerForm.value = { nev: '', email: '', jelszo: '' }
-    }, 1200)
+    }, 1000)
   } catch (err) {
     authError.value = err.message
   } finally {
@@ -630,37 +771,41 @@ const handleRegister = async () => {
   }
 }
 
-// Kijelentkezés
-const handleLogout = () => {
+// Kijelentkezés (token törlése az SQLite adatbázisból is!)
+const handleLogout = async () => {
   const user = currentUser.value
-  currentUser.value = null
-  authToken.value = ''
-  bookings.value = []
-  kitchenSummary.value = null
-  cleaningOverview.value = null
-  adminUsers.value = []
-  adminReport.value = null
-  localStorage.removeItem('petofi_user')
-  localStorage.removeItem('petofi_token')
-  logBrowserAction(
-    'AUTH',
-    user ? `Kijelentkezés: ${user.nev} (${user.szerepkor})` : 'Kijelentkezés',
-  )
+  const tokenToRevoke = authToken.value
+  if (tokenToRevoke) {
+    try {
+      await fetch(`${API_URL}/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenToRevoke}` },
+      })
+    } catch (e) {
+      // Hálózati hiba esetén is töröljük a helyi munkamenetet
+    }
+  }
+  clearSessionStorage()
+  logBrowserAction('AUTH', user ? `Kijelentkezés: ${user.nev} (${user.szerepkor})` : 'Kijelentkezés')
 }
 
 // Szerepkör címke szövege és színe
 const roleBadge = computed(() => {
   if (!currentUser.value) return null
   switch (currentUser.value.szerepkor) {
-    case 'admin': return { text: 'Adminisztrátor', class: 'badge-admin' }
-    case 'konyhas': return { text: 'Konyhás', class: 'badge-kitchen' }
-    case 'takarito': return { text: 'Takarító', class: 'badge-cleaner' }
-    default: return { text: 'Vendég', class: 'badge-guest' }
+    case 'admin':
+      return { text: 'Adminisztrátor', class: 'badge-admin' }
+    case 'konyhas':
+      return { text: 'Konyhás', class: 'badge-kitchen' }
+    case 'takarito':
+      return { text: 'Takarító', class: 'badge-cleaner' }
+    default:
+      return { text: 'Vendég', class: 'badge-guest' }
   }
 })
 
-// Szobafoglalás gomb klikk -> dátum + étkezés választó modal megnyitása
-const onBookRoom = async (szoba) => {
+// Szobafoglalás gomb klikk -> dátum + vendégszám + étkezés modal megnyitása
+const onBookRoom = (szoba) => {
   if (!currentUser.value) {
     authMode.value = 'login'
     showAuthModal.value = true
@@ -673,28 +818,27 @@ const onBookRoom = async (szoba) => {
     return
   }
 
-  if (!canBook.value) {
-    return
-  }
+  if (!canBook.value) return
 
   selectedRoom.value = szoba
   bookingError.value = ''
   bookingSuccess.value = ''
   mealQuantities.value = {}
+  mealDietaryNote.value = ''
+  const requestedGuests = Number(searchDates.value.vendegek_szama) || 2
   bookingForm.value = {
     erkezes_datum: searchDates.value.erkezes || tomorrowISO,
     tavozas_datum: searchDates.value.tavozas || inThreeDaysISO,
-    vendegek_szama: Math.min(2, szoba.ferohely)
+    vendegek_szama: Math.max(1, Math.min(requestedGuests, szoba.ferohely)),
   }
   showBookingModal.value = true
   logBrowserAction(
     'FOGLALÁS',
-    `${szoba.szobaszam}. szoba foglalási ablak megnyitása (${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum})`,
+    `${szoba.szobaszam}. szoba foglalási ablak megnyitása (${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum}, ${bookingForm.value.vendegek_szama} fő)`,
   )
-  await loadBookingMenus()
 }
 
-// Foglalás elküldése (szoba + pontos dátumok + napi étkezések)
+// Foglalás elküldése (szoba + pontos dátumok + vendégek száma + étkezések)
 const submitBooking = async () => {
   if (!currentUser.value || !selectedRoom.value) return
   bookingError.value = ''
@@ -706,15 +850,20 @@ const submitBooking = async () => {
     return
   }
 
+  const trimmedNote = mealDietaryNote.value.trim()
   const etkezesek = Object.entries(mealQuantities.value)
     .filter(([, adag]) => adag > 0)
     .map(([key, adag]) => {
       const [datum, etelId] = key.split('|')
-      return {
+      const item = {
         datum,
         etel_id: Number(etelId),
-        adag
+        adag: Number(adag),
       }
+      if (trimmedNote) {
+        item.megjegyzes = trimmedNote
+      }
+      return item
     })
 
   logBrowserAction(
@@ -728,13 +877,12 @@ const submitBooking = async () => {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
-        felhasznalo_id: currentUser.value.id,
         szoba_id: selectedRoom.value.id,
         erkezes_datum: bookingForm.value.erkezes_datum,
         tavozas_datum: bookingForm.value.tavozas_datum,
         vendegek_szama: Number(bookingForm.value.vendegek_szama),
-        etkezesek
-      })
+        etkezesek,
+      }),
     })
     const data = await res.json()
 
@@ -742,24 +890,27 @@ const submitBooking = async () => {
       throw new Error(data.message || 'Nem sikerült rögzíteni a foglalást!')
     }
 
-    bookingSuccess.value = `Sikeres foglalás a(z) ${selectedRoom.value.szobaszam}. szobára (${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum})!`
+    bookingSuccess.value = `Sikeres foglalás a(z) ${selectedRoom.value.szobaszam}. szobára (${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum}, ${bookingForm.value.vendegek_szama} fő)!`
     logFrontendState(
       'FOGLALÁS',
-      `Sikeres foglalás rögzítve: ${selectedRoom.value.szobaszam}. szoba (${bookingForm.value.erkezes_datum} – ${bookingForm.value.tavozas_datum})`,
+      `Sikeres foglalás rögzítve: ${selectedRoom.value.szobaszam}. szoba`,
       'success',
     )
     bookingNotice.value = bookingSuccess.value
-    setTimeout(() => { bookingNotice.value = '' }, 5000)
+    setTimeout(() => {
+      bookingNotice.value = ''
+    }, 5000)
 
     await Promise.all([
       loadBookings(),
-      loadRoomsAndAmenities(dateFilterActive.value)
+      loadRoomsAndAmenities(dateFilterActive.value),
+      isKitchenOrAdmin.value ? loadKitchenData() : Promise.resolve(),
     ])
 
     setTimeout(() => {
       showBookingModal.value = false
       bookingSuccess.value = ''
-    }, 1100)
+    }, 1000)
   } catch (err) {
     bookingError.value = err.message
   } finally {
@@ -767,21 +918,18 @@ const submitBooking = async () => {
   }
 }
 
-// Foglalás státuszának módosítása / lemondása
+// Foglalás státuszának módosítása / lemondása PUT kéréssel
 const updateBookingStatusUI = async (bookingId, statusz) => {
   logBrowserAction('FOGLALÁS', `Foglalás státusz módosítása (#${bookingId} -> ${statusz})`)
   try {
     const res = await fetch(`${API_URL}/foglalasok/${bookingId}/statusz`, {
-      method: 'PATCH',
+      method: 'PUT',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ statusz })
+      body: JSON.stringify({ statusz }),
     })
     if (res.ok) {
       logFrontendState('FOGLALÁS', `Foglalás státusza frissítve (#${bookingId}: ${statusz})`, 'success')
-      await Promise.all([
-        loadBookings(),
-        loadRoomsAndAmenities(dateFilterActive.value)
-      ])
+      await Promise.all([loadBookings(), loadRoomsAndAmenities(dateFilterActive.value)])
     }
   } catch (err) {
     if (!isRequestLogged(err)) {
@@ -792,27 +940,57 @@ const updateBookingStatusUI = async (bookingId, statusz) => {
 
 const cancelBooking = async (bookingId) => updateBookingStatusUI(bookingId, 'lemondva')
 
+const mealCategoryLabel = (kat) => {
+  switch (kat) {
+    case 'reggeli':
+      return 'Reggeli'
+    case 'ebed':
+      return 'Ebéd'
+    case 'vacsora':
+      return 'Vacsora'
+    default:
+      return kat
+  }
+}
+
 const mealStatusLabel = (statusz) => {
   switch (statusz) {
-    case 'elkeszult': return 'Elkészült'
-    case 'kiadva': return 'Kiadva'
-    default: return 'Készülőben'
+    case 'leadva':
+      return 'Leadva'
+    case 'keszuloben':
+      return 'Készülőben'
+    case 'elkeszult':
+      return 'Elkészült'
+    case 'kiadva':
+      return 'Kiadva'
+    default:
+      return statusz
   }
 }
 
 const roomStateLabel = (allapot) => {
   switch (allapot) {
-    case 'takaritas_alatt': return 'Takarítás alatt'
-    case 'foglalt': return 'Foglalt'
-    default: return 'Szabad'
+    case 'vendeg_elment':
+      return 'Vendég elment'
+    case 'takaritast_ker':
+      return 'Takarítást kér'
+    case 'takaritas_alatt':
+      return 'Takarítás alatt'
+    case 'foglalt':
+      return 'Foglalt (lakott)'
+    default:
+      return 'Szabad (tiszta)'
   }
 }
 
 const bookingStatusLabel = (statusz) => {
   switch (statusz) {
-    case 'megerositve': return 'Megerősítve'
-    case 'lemondva': return 'Lemondva'
-    default: return 'Függőben'
+    case 'megerositve':
+      return 'Megerősítve'
+    case 'lemondva':
+      return 'Lemondva'
+    default:
+      return 'Függőben'
   }
 }
 </script>
@@ -833,7 +1011,7 @@ const bookingStatusLabel = (statusz) => {
         <nav class="nav-links">
           <a href="#hero">Főoldal</a>
           <a href="#szobak">Szobáink</a>
-          <a href="#etlap">Napi Menü</a>
+          <a href="#etlap">Étlap</a>
           <a v-if="isKitchenOrAdmin" href="#konyha">🍳 Konyha</a>
           <a v-if="isCleanerOrAdmin" href="#takaritas">🧹 Takarítás</a>
           <a v-if="currentUser && canBook" href="#foglalasaim">{{ isAdmin ? 'Foglalások' : 'Foglalásaim' }}</a>
@@ -869,7 +1047,7 @@ const bookingStatusLabel = (statusz) => {
         <div class="hero-tag">🌲 Nyugodt pihenés a Bakony szívében</div>
         <h1>Lassulj le és pihenj a Petőfi Panzióban</h1>
         <p class="hero-desc">
-          Családias környezet, felszerelt szobák pontos dátumra foglalhatóan és gondosan készített házias napi menük.
+          Családias környezet, pontos dátumra és létszámra foglalható szobák, valamint házias reggeli, ebéd és vacsora kínálat.
         </p>
         <div class="hero-buttons">
           <a href="#szobak" class="btn btn-primary btn-lg">Szobák megtekintése</a>
@@ -884,36 +1062,36 @@ const bookingStatusLabel = (statusz) => {
             <span class="feature-icon">🛏️</span>
             <div>
               <strong>Felszerelt szobák</strong>
-              <span>Wi-Fi, klíma, erkély, pontos dátumválasztás</span>
+              <span>Pontos érkezés, távozás és vendégszám alapján</span>
             </div>
           </div>
           <div class="feature-item">
             <span class="feature-icon">🍲</span>
             <div>
-              <strong>Napi menü opciókkal</strong>
-              <span>Fix reggeli és vacsora, A/B ebéd (max. 5 adag)</span>
+              <strong>Reggeli, Ebéd, Vacsora</strong>
+              <span>Átlátható étlap egyedi étkezési megjegyzéssel</span>
             </div>
           </div>
           <div class="feature-item">
             <span class="feature-icon">✨</span>
             <div>
-              <strong>Kedves vendéglátás</strong>
-              <span>Minden vendégünk kiemelt figyelmet kap</span>
+              <strong>Kényelmes szobaszerviz</strong>
+              <span>Takarításkérés és kijelentkezés egyetlen kattintással</span>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Szobák szekció -->
+    <!-- Szobák szekció (publikus, felesleges belső állapotadatok nélkül) -->
     <section id="szobak" class="section-container">
       <div class="section-header">
         <span class="sub-title">Szálláslehetőségek</span>
-        <h2>Válaszd ki a szobát pontos dátumra</h2>
-        <p>Add meg az érkezés és távozás napját a szabad szobák és felszereléseik ellenőrzéséhez.</p>
+        <h2>Válassz szobát pontos dátumra és létszámra</h2>
+        <p>Add meg az érkezés és távozás napját, valamint a vendégek számát a szabad szobák szűréséhez.</p>
       </div>
 
-      <!-- Dátumra pontos szobakereső -->
+      <!-- Dátumra és vendégszámra pontos szobakereső -->
       <div class="date-filter-bar">
         <div class="date-field">
           <label for="search-erkezes">Érkezés dátuma</label>
@@ -923,12 +1101,16 @@ const bookingStatusLabel = (statusz) => {
           <label for="search-tavozas">Távozás dátuma</label>
           <input id="search-tavozas" v-model="searchDates.tavozas" type="date" :min="searchDates.erkezes || todayISO" />
         </div>
+        <div class="date-field">
+          <label for="search-vendegek">Vendégek száma (fő)</label>
+          <input id="search-vendegek" v-model.number="searchDates.vendegek_szama" type="number" min="1" max="10" />
+        </div>
         <div class="date-actions">
           <button @click="loadRoomsAndAmenities(true, true)" class="btn btn-primary">
-            Elérhetőség ellenőrzése
+            Szabad szobák keresése
           </button>
           <button v-if="dateFilterActive" @click="loadRoomsAndAmenities(false, true)" class="btn btn-outline">
-            Szűrő törlése
+            Összes szoba
           </button>
         </div>
       </div>
@@ -939,23 +1121,19 @@ const bookingStatusLabel = (statusz) => {
         Szobák betöltése az adatbázisból...
       </div>
 
+      <div v-else-if="szobak.length === 0" class="empty-bookings">
+        A megadott időszakban és vendégszámmal jelenleg nincs szabad szobánk. Próbálj másik dátumot vagy kisebb létszámot!
+      </div>
+
       <div v-else class="rooms-grid">
         <div v-for="szoba in szobak" :key="szoba.id" class="room-card">
           <div class="room-card-header">
             <span class="room-number">{{ szoba.szobaszam }}. szoba</span>
-            <span
-              v-if="dateFilterActive"
-              class="room-status"
-              :class="szoba.szabad_a_datumra ? 'status-free' : 'status-busy'"
-            >
-              {{ szoba.szabad_a_datumra ? 'Szabad a választott dátumra' : 'Foglalt ebben az időszakban' }}
+            <span v-if="dateFilterActive" class="room-status status-free">
+              Elérhető ({{ searchDates.vendegek_szama }} főre is)
             </span>
-            <span
-              v-else
-              class="room-status"
-              :class="szoba.allapot === 'szabad' ? 'status-free' : 'status-busy'"
-            >
-              {{ roomStateLabel(szoba.allapot) }}
+            <span v-else class="stat-pill">
+              👥 Max. {{ szoba.ferohely }} fő
             </span>
           </div>
 
@@ -979,16 +1157,13 @@ const bookingStatusLabel = (statusz) => {
             <button
               @click="onBookRoom(szoba)"
               class="btn btn-primary w-full"
-              :disabled="!canBook || (dateFilterActive && !szoba.szabad_a_datumra)"
+              :disabled="!canBook"
             >
               <template v-if="!canBook">
                 Foglalás vendég / admin szerepkörrel
               </template>
-              <template v-else-if="dateFilterActive && !szoba.szabad_a_datumra">
-                Nem elérhető ezen a dátumon
-              </template>
               <template v-else>
-                {{ currentUser ? 'Szoba foglalása & étkezés választása' : 'Bejelentkezés foglaláshoz' }}
+                {{ currentUser ? 'Szoba kiválasztása & foglalás' : 'Bejelentkezés a foglaláshoz' }}
               </template>
             </button>
           </div>
@@ -996,72 +1171,59 @@ const bookingStatusLabel = (statusz) => {
       </div>
     </section>
 
-    <!-- Napi Étlap és Ellátás szekció -->
+    <!-- Egyszerűsített Étlap szekció (Reggeli, Ebéd, Vacsora) -->
     <section id="etlap" class="section-container bg-warm">
       <div class="section-header">
         <span class="sub-title">Gasztronómia</span>
-        <h2>Napi Menü & Étkezési Opciók</h2>
+        <h2>Étlapunk – Reggeli, Ebéd és Vacsora</h2>
         <p>
-          A reggeli és a vacsora aznap mindenkinek fix, az ebédhez <strong>2 opció (A / B)</strong> közül választhatsz.
-          Foglaláskor kategóriánként naponta legfeljebb <strong>5 adag</strong> kérhető.
+          Válassz házias reggeli, ebéd és vacsora fogásaink közül a szobafoglalás során bármelyik ott-tartózkodási napra!
         </p>
       </div>
 
       <div class="menu-date-bar">
-        <label for="menu-date-picker"><strong>Válassz napot:</strong></label>
-        <input
-          id="menu-date-picker"
-          v-model="selectedMenuDate"
-          type="date"
-          @change="loadDailyMenu(selectedMenuDate, true)"
-        />
+        <button
+          class="btn btn-sm"
+          :class="etlapFilter === '' ? 'btn-primary' : 'btn-outline'"
+          @click="setEtlapFilter('')"
+        >
+          Összes fogás
+        </button>
+        <button
+          class="btn btn-sm"
+          :class="etlapFilter === 'reggeli' ? 'btn-primary' : 'btn-outline'"
+          @click="setEtlapFilter('reggeli')"
+        >
+          🥐 Reggeli
+        </button>
+        <button
+          class="btn btn-sm"
+          :class="etlapFilter === 'ebed' ? 'btn-primary' : 'btn-outline'"
+          @click="setEtlapFilter('ebed')"
+        >
+          🍲 Ebéd
+        </button>
+        <button
+          class="btn btn-sm"
+          :class="etlapFilter === 'vacsora' ? 'btn-primary' : 'btn-outline'"
+          @click="setEtlapFilter('vacsora')"
+        >
+          🍽️ Vacsora
+        </button>
       </div>
 
-      <div v-if="loadingDailyMenu" class="loading-box">Napi menü betöltése...</div>
+      <div v-if="loadingEtelek" class="loading-box">Étlap betöltése...</div>
 
-      <div v-else-if="dailyMenu" class="menu-grid">
-        <!-- Fix reggeli -->
-        <div v-if="dailyMenu.reggeli" class="menu-card">
+      <div v-else class="menu-grid">
+        <div v-for="etel in filteredEtelek" :key="etel.id" class="menu-card">
           <div class="menu-tag-row">
-            <span class="menu-category-tag">Reggeli</span>
-            <span class="menu-option-badge option-fix">Fix napi menü · max. 5 adag</span>
+            <span class="menu-category-tag">{{ mealCategoryLabel(etel.kategoria) }}</span>
           </div>
           <div class="menu-content">
-            <h4>{{ dailyMenu.reggeli.nev }}</h4>
-            <p>{{ dailyMenu.reggeli.leiras }}</p>
+            <h4>{{ etel.nev }}</h4>
           </div>
           <div class="menu-price">
-            {{ Number(dailyMenu.reggeli.ar).toLocaleString('hu-HU') }} Ft / adag
-          </div>
-        </div>
-
-        <!-- Ebéd A és B opciók -->
-        <div v-for="ebed in dailyMenu.ebed" :key="ebed.id" class="menu-card">
-          <div class="menu-tag-row">
-            <span class="menu-category-tag">Ebéd</span>
-            <span class="menu-option-badge option-choice">{{ ebed.opcio }} opció · A+B max. 5 adag</span>
-          </div>
-          <div class="menu-content">
-            <h4>{{ ebed.nev }}</h4>
-            <p>{{ ebed.leiras }}</p>
-          </div>
-          <div class="menu-price">
-            {{ Number(ebed.ar).toLocaleString('hu-HU') }} Ft / adag
-          </div>
-        </div>
-
-        <!-- Fix vacsora -->
-        <div v-if="dailyMenu.vacsora" class="menu-card">
-          <div class="menu-tag-row">
-            <span class="menu-category-tag">Vacsora</span>
-            <span class="menu-option-badge option-fix">Fix napi menü · max. 5 adag</span>
-          </div>
-          <div class="menu-content">
-            <h4>{{ dailyMenu.vacsora.nev }}</h4>
-            <p>{{ dailyMenu.vacsora.leiras }}</p>
-          </div>
-          <div class="menu-price">
-            {{ Number(dailyMenu.vacsora.ar).toLocaleString('hu-HU') }} Ft / adag
+            {{ Number(etel.ar).toLocaleString('hu-HU') }} Ft / adag
           </div>
         </div>
       </div>
@@ -1071,8 +1233,8 @@ const bookingStatusLabel = (statusz) => {
     <section v-if="isKitchenOrAdmin" id="konyha" class="section-container">
       <div class="section-header">
         <span class="sub-title">🍳 Konyhás munkafelület</span>
-        <h2>Napi étkezési igények & szobákhoz tartozó menük</h2>
-        <p>Kizárólag konyhás és adminisztrátori jogosultsággal elérhető nézet: adagösszesítő és ételállapot rögzítése.</p>
+        <h2>Napi étkezési rendelések & konyhai állapotkezelés</h2>
+        <p>Napszakonkénti adagösszesítő, speciális étrendi megjegyzések és tételes konyhai státuszkezelés.</p>
       </div>
 
       <div class="menu-date-bar">
@@ -1090,23 +1252,23 @@ const bookingStatusLabel = (statusz) => {
       <div v-if="loadingKitchen" class="loading-box">Konyhai rendelések betöltése...</div>
 
       <template v-else-if="kitchenSummary">
-        <div v-if="!kitchenSummary.menu_osszesito?.length" class="empty-bookings">
+        <div v-if="!kitchenSummary.etel_osszesito?.length" class="empty-bookings">
           A kiválasztott napra ({{ kitchenSummary.datum }}) nincs rögzített étkezési rendelés.
         </div>
 
         <template v-else>
           <h3 class="subsection-heading">
-            Menünkénti összesítő ({{ kitchenSummary.osszes_adag }} adag összesen)
+            Ételek összesítése ({{ kitchenSummary.osszes_adag }} adag összesen)
           </h3>
           <div class="role-cards-grid">
-            <div v-for="m in kitchenSummary.menu_osszesito" :key="m.etel_id" class="role-stat-card">
+            <div v-for="m in kitchenSummary.etel_osszesito" :key="m.etel_id" class="role-stat-card">
               <div class="menu-tag-row">
-                <span class="menu-category-tag">{{ m.kategoria }}</span>
-                <span class="menu-option-badge option-choice">{{ m.opcio }}</span>
+                <span class="menu-category-tag">{{ mealCategoryLabel(m.napszak) }}</span>
               </div>
               <h4>{{ m.nev }}</h4>
               <div class="stat-pills-row">
                 <span class="stat-pill">Összesen: <strong>{{ m.osszes_adag }} adag</strong></span>
+                <span class="stat-pill">Leadva: {{ m.leadva_adag }}</span>
                 <span class="stat-pill pill-pending">Készülőben: {{ m.keszuloben_adag }}</span>
                 <span class="stat-pill pill-ready">Elkészült: {{ m.elkeszult_adag }}</span>
                 <span class="stat-pill pill-served">Kiadva: {{ m.kiadva_adag }}</span>
@@ -1114,15 +1276,12 @@ const bookingStatusLabel = (statusz) => {
             </div>
           </div>
 
-          <h3 class="subsection-heading">Szobákhoz tartozó rendelések és állapotkezelés</h3>
+          <h3 class="subsection-heading">Szobákhoz tartozó napi rendelések</h3>
           <div class="bookings-list">
-            <div v-for="room in kitchenSummary.szobak" :key="room.foglalas_id" class="booking-card">
+            <div v-for="room in kitchenSummary.szobak" :key="room.szobaszam" class="booking-card">
               <div class="booking-card-top">
                 <div>
-                  <h3>
-                    {{ room.szobaszam }}. szoba
-                    <small v-if="room.vendeg_nev">({{ room.vendeg_nev }})</small>
-                  </h3>
+                  <h3>{{ room.szobaszam }}. szoba</h3>
                   <p class="booking-dates">Összesen {{ room.osszes_adag }} adag ezen a napon</p>
                 </div>
               </div>
@@ -1131,14 +1290,23 @@ const bookingStatusLabel = (statusz) => {
                 <div v-for="tetel in room.etelek" :key="tetel.rendeles_id" class="kitchen-order-row">
                   <div>
                     <strong>{{ tetel.adag }}× {{ tetel.nev }}</strong>
-                    <span class="meal-meta"> ({{ tetel.kategoria }} · {{ tetel.opcio }})</span>
+                    <span class="meal-meta"> ({{ mealCategoryLabel(tetel.napszak) }})</span>
+                    <div v-if="tetel.megjegyzes" class="dietary-note-pill">
+                      📝 Megjegyzés: {{ tetel.megjegyzes }}
+                    </div>
+                    <div v-if="tetel.kezelo_konyhas_nev" class="meal-meta">
+                      👨‍🍳 Kezelő: {{ tetel.kezelo_konyhas_nev }}
+                    </div>
                   </div>
                   <div class="kitchen-order-actions">
-                    <span class="stat-pill" :class="{
-                      'pill-pending': tetel.statusz === 'keszuloben',
-                      'pill-ready': tetel.statusz === 'elkeszult',
-                      'pill-served': tetel.statusz === 'kiadva'
-                    }">
+                    <span
+                      class="stat-pill"
+                      :class="{
+                        'pill-pending': tetel.statusz === 'keszuloben',
+                        'pill-ready': tetel.statusz === 'elkeszult',
+                        'pill-served': tetel.statusz === 'kiadva',
+                      }"
+                    >
                       {{ mealStatusLabel(tetel.statusz) }}
                     </span>
                     <button
@@ -1171,28 +1339,29 @@ const bookingStatusLabel = (statusz) => {
       </template>
     </section>
 
-    <!-- TAKARÍTÓI PULT (Csak Takarító és Admin) -->
+    <!-- TAKARÍTÓI PULT (Csak Takarító és Admin – 5 logikus szobaállapot) -->
     <section v-if="isCleanerOrAdmin" id="takaritas" class="section-container bg-warm">
       <div class="section-header">
         <span class="sub-title">🧹 Takarítói munkafelület</span>
-        <h2>Szobák állapota & napi takarítási teendők</h2>
-        <p>Kizárólag takarító és adminisztrátori jogosultsággal elérhető nézet: takarítás indítása és befejezése.</p>
+        <h2>Szobák állapota & takarítási folyamat</h2>
+        <p>5 logikus szobaállapot kezelése: Szabad, Foglalt, Takarítást kér, Vendég elment és Takarítás alatt.</p>
       </div>
 
       <div class="menu-date-bar">
-        <label for="cleaning-date-picker"><strong>Dátum:</strong></label>
-        <input
-          id="cleaning-date-picker"
-          v-model="cleaningDate"
-          type="date"
+        <label for="cleaning-filter-select"><strong>Állapot szűrő:</strong></label>
+        <select
+          id="cleaning-filter-select"
+          v-model="cleaningFilter"
+          class="role-select"
           @change="loadCleaningData(true)"
-        />
-        <select v-model="cleaningFilter" class="role-select" @change="loadCleaningData(true)">
+        >
           <option value="">Összes szoba</option>
-          <option value="takaritando">Csak takarítandó / takarítás alatt</option>
+          <option value="takaritando">Csak takarítandó (prioritás szerint)</option>
+          <option value="vendeg_elment">Vendég elment (végtakarításra vár)</option>
+          <option value="takaritast_ker">Takarítást kér (lakott szoba)</option>
           <option value="takaritas_alatt">Takarítás alatt</option>
-          <option value="szabad">Szabad</option>
-          <option value="foglalt">Foglalt</option>
+          <option value="foglalt">Foglalt (lakott)</option>
+          <option value="szabad">Szabad (tiszta)</option>
         </select>
         <button @click="loadCleaningData(true)" class="btn btn-outline btn-sm">Frissítés</button>
       </div>
@@ -1207,16 +1376,20 @@ const bookingStatusLabel = (statusz) => {
             <strong>{{ cleaningOverview.osszesito.osszes_szoba }}</strong>
           </div>
           <div class="kpi-box">
-            <span>Szabad</span>
-            <strong>{{ cleaningOverview.osszesito.szabad }}</strong>
+            <span>Vendég elment</span>
+            <strong>{{ cleaningOverview.osszesito.vendeg_elment }}</strong>
+          </div>
+          <div class="kpi-box">
+            <span>Takarítást kér</span>
+            <strong>{{ cleaningOverview.osszesito.takaritast_ker }}</strong>
           </div>
           <div class="kpi-box">
             <span>Takarítás alatt</span>
             <strong>{{ cleaningOverview.osszesito.takaritas_alatt }}</strong>
           </div>
           <div class="kpi-box">
-            <span>Takarítandó / ma távozó</span>
-            <strong>{{ cleaningOverview.osszesito.takaritando_szobak_szama }}</strong>
+            <span>Szabad (tiszta)</span>
+            <strong>{{ cleaningOverview.osszesito.szabad }}</strong>
           </div>
         </div>
 
@@ -1237,29 +1410,30 @@ const bookingStatusLabel = (statusz) => {
             </div>
 
             <div class="room-card-body">
-              <h3>{{ room.leiras }}</h3>
-              <p class="cleaning-task-note">{{ room.takaritasi_teendo }}</p>
-              <div class="stat-pills-row">
-                <span v-if="room.ma_tavozik" class="stat-pill pill-pending">🚪 Ma távozó vendég</span>
-                <span v-if="room.ma_erkezik" class="stat-pill pill-ready">🧳 Ma érkező vendég</span>
-                <span v-if="room.jelenleg_lakott" class="stat-pill">🛏️ Jelenleg lakott</span>
-              </div>
+              <p class="cleaning-task-note">{{ room.teendo }}</p>
             </div>
 
             <div class="room-card-footer cleaning-actions">
               <button
                 class="btn btn-secondary btn-sm"
                 :disabled="room.allapot === 'takaritas_alatt'"
-                @click="changeCleaningState(room, 'kezdes')"
+                @click="changeCleaningState(room, 'takaritas_alatt')"
               >
-                🧹 Takarítás elkezdése
+                🧹 Takarítás indítása
               </button>
               <button
                 class="btn btn-primary btn-sm"
                 :disabled="room.allapot === 'szabad'"
-                @click="changeCleaningState(room, 'kesz')"
+                @click="changeCleaningState(room, 'szabad')"
               >
-                ✅ Takarítás kész
+                ✅ Tiszta (Szabad)
+              </button>
+              <button
+                class="btn btn-outline btn-sm"
+                :disabled="room.allapot === 'foglalt'"
+                @click="changeCleaningState(room, 'foglalt')"
+              >
+                🛏️ Lakott (Foglalt)
               </button>
             </div>
           </div>
@@ -1270,15 +1444,15 @@ const bookingStatusLabel = (statusz) => {
     <!-- Saját / Összes Foglalás szekció (Csak Vendég és Admin) -->
     <section v-if="currentUser && canBook" id="foglalasaim" class="section-container">
       <div class="section-header">
-        <span class="sub-title">{{ currentUser.szerepkor === 'admin' ? 'Admin áttekintés' : 'Saját fiók' }}</span>
-        <h2>{{ currentUser.szerepkor === 'admin' ? 'Beérkezett foglalások' : 'Foglalásaim' }}</h2>
-        <p>Itt látod a rögzített szobafoglalásokat és a hozzájuk rendelt napi étkezéseket.</p>
+        <span class="sub-title">{{ isAdmin ? 'Admin áttekintés' : 'Saját fiók' }}</span>
+        <h2>{{ isAdmin ? 'Beérkezett foglalások' : 'Foglalásaim' }}</h2>
+        <p>Itt kezelheted a szobafoglalásokat, az étkezéseket, valamint jelezheted a takarítási igényt vagy a kijelentkezést.</p>
       </div>
 
       <div v-if="loadingBookings" class="loading-box">Foglalások betöltése...</div>
 
       <div v-else-if="bookings.length === 0" class="empty-bookings">
-        Még nincs rögzített foglalás. Válassz fentről egy szobát és dátumot!
+        Még nincs rögzített foglalás. Válassz fentről egy szobát, dátumot és vendégszámot!
       </div>
 
       <div v-else class="bookings-list">
@@ -1286,13 +1460,14 @@ const bookingStatusLabel = (statusz) => {
           <div class="booking-card-top">
             <div>
               <h3>
-                {{ b.szoba?.szobaszam }}. szoba
-                <small v-if="currentUser.szerepkor === 'admin' && b.felhasznalo">
-                  ({{ b.felhasznalo.nev }})
+                {{ b.szobaszam }}. szoba
+                <small v-if="isAdmin && b.vendeg_nev">
+                  ({{ b.vendeg_nev }})
                 </small>
               </h3>
               <p class="booking-dates">
-                📅 {{ b.erkezes_datum }} → {{ b.tavozas_datum }} · 👥 {{ b.vendegek_szama }} fő
+                📅 {{ b.erkezes_datum }} → {{ b.tavozas_datum }} · 👥 {{ b.vendegek_szama }} fő ·
+                💰 <strong>{{ Number(b.vegosszeg_ft || 0).toLocaleString('hu-HU') }} Ft</strong>
               </p>
             </div>
             <div class="booking-top-actions">
@@ -1316,14 +1491,38 @@ const bookingStatusLabel = (statusz) => {
             </div>
           </div>
 
-          <div v-if="b.etkezesiRendelesek && b.etkezesiRendelesek.length" class="booking-meals">
+          <!-- Vendég szobaállapot-jelző gombok aktív foglaláshoz -->
+          <div v-if="b.statusz !== 'lemondva'" class="guest-room-signals">
+            <span class="meal-meta">Szoba jelenlegi jelzése: <strong>{{ roomStateLabel(b.szoba_allapot) }}</strong></span>
+            <div class="signal-buttons">
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                :disabled="b.szoba_allapot === 'takaritast_ker'"
+                @click="signalGuestRoomState(b, 'takaritast_ker')"
+              >
+                🧹 Takarítást kérek
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                :disabled="b.szoba_allapot === 'vendeg_elment'"
+                @click="signalGuestRoomState(b, 'vendeg_elment')"
+              >
+                🚪 Kijelentkeztem (Vendég elment)
+              </button>
+            </div>
+          </div>
+
+          <div v-if="b.etkezesek && b.etkezesek.length" class="booking-meals">
             <strong>Rendelt étkezések:</strong>
             <ul>
-              <li v-for="m in b.etkezesiRendelesek" :key="m.id">
+              <li v-for="m in b.etkezesek" :key="m.id">
                 <span class="meal-date">{{ m.datum }}</span> —
                 <strong>{{ m.adag }}×</strong>
-                {{ m.etel?.nev }}
-                <span class="meal-meta">({{ m.etel?.kategoria }}, {{ m.etel?.opcio }} · {{ mealStatusLabel(m.statusz) }})</span>
+                {{ m.etel_nev }}
+                <span class="meal-meta">({{ mealCategoryLabel(m.napszak) }} · {{ mealStatusLabel(m.statusz) }})</span>
+                <span v-if="m.megjegyzes" class="meal-meta"> — 📝 {{ m.megjegyzes }}</span>
               </li>
             </ul>
           </div>
@@ -1334,15 +1533,16 @@ const bookingStatusLabel = (statusz) => {
       </div>
     </section>
 
-    <!-- ADMIN PULT: Felhasználók szerepkörei & Kimutatás összesítő -->
+    <!-- ADMIN PULT: Kimutatások, Szobakezelés felszerelés ID-kkal & Felhasználói szerepkörök -->
     <section v-if="isAdmin" id="admin-felhasznalok" class="section-container bg-warm">
       <div class="section-header">
         <span class="sub-title">⚙️ Adminisztráció</span>
-        <h2>Szerepkörök kezelése & Panzió kimutatások</h2>
-        <p>Felhasználók átsorolása Vendég, Konyhás, Takarító és Admin szerepkörökbe, valamint bevételi összesítő.</p>
+        <h2>Szobák, felszerelések, szerepkörök & kimutatások</h2>
+        <p>Szobák felvétele és szerkesztése a törzslistából kiválasztott felszerelés-azonosítókkal, szerepkörök és bevételek kezelése.</p>
       </div>
 
       <div v-if="adminError" class="alert alert-error">{{ adminError }}</div>
+      <div v-if="adminRoomSuccess" class="alert alert-success">{{ adminRoomSuccess }}</div>
       <div v-if="loadingAdmin" class="loading-box">Admin adatok betöltése...</div>
 
       <template v-else>
@@ -1365,6 +1565,71 @@ const bookingStatusLabel = (statusz) => {
           </div>
         </div>
 
+        <!-- Admin Szobakezelő (Felszerelések kiválasztása ID alapján a listából) -->
+        <h3 class="subsection-heading">
+          {{ editingRoomId ? 'Szoba szerkesztése' : 'Új szoba felvétele' }} (felszerelések kiválasztása a listából)
+        </h3>
+        <form @submit.prevent="saveAdminRoom" class="booking-card admin-room-form">
+          <div class="booking-form-row">
+            <div class="form-group">
+              <label>Szobaszám</label>
+              <input v-model="adminRoomForm.szobaszam" type="text" placeholder="pl. 302" required />
+            </div>
+            <div class="form-group">
+              <label>Férőhely (fő)</label>
+              <input v-model.number="adminRoomForm.ferohely" type="number" min="1" max="10" required />
+            </div>
+            <div class="form-group">
+              <label>Ár / éj (Ft)</label>
+              <input v-model.number="adminRoomForm.ar_per_ej" type="number" min="1000" step="500" required />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Szoba leírása</label>
+            <input v-model="adminRoomForm.leiras" type="text" placeholder="pl. Panorámás családi szoba erkéllyel" required />
+          </div>
+
+          <div class="form-group">
+            <label>Felszerelések kiválasztása a törzslistából (ID-k mentése az adatbázisba):</label>
+            <div class="amenity-checkbox-grid">
+              <label v-for="f in felszerelesek" :key="f.id" class="amenity-checkbox-item">
+                <input type="checkbox" :value="f.id" v-model="adminRoomForm.felszereles_idk" />
+                <span>#{{ f.id }} – {{ f.nev }}</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="date-actions">
+            <button type="submit" class="btn btn-primary btn-sm">
+              {{ editingRoomId ? 'Szoba módosítása (PUT)' : 'Új szoba mentése (POST)' }}
+            </button>
+            <button v-if="editingRoomId" type="button" class="btn btn-outline btn-sm" @click="resetAdminRoomForm">
+              Mégse
+            </button>
+          </div>
+        </form>
+
+        <div class="bookings-list">
+          <div v-for="r in szobak" :key="`admin-room-${r.id}`" class="booking-card admin-user-row">
+            <div>
+              <strong>{{ r.szobaszam }}. szoba</strong> ({{ r.ferohely }} fő · {{ Number(r.ar_per_ej).toLocaleString('hu-HU') }} Ft/éj)
+              <div class="meal-meta">
+                Felszerelések: {{ (r.felszerelesek || []).map((f) => `#${f.id} ${f.nev}`).join(', ') || 'nincs' }}
+              </div>
+            </div>
+            <div class="kitchen-order-actions">
+              <button type="button" class="btn btn-outline btn-sm" @click="startEditRoomAdmin(r)">
+                Szerkesztés
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" @click="deleteRoomAdmin(r)">
+                Törlés
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="subsection-heading">Felhasználók és szerepkörök</h3>
         <div class="bookings-list">
           <div v-for="u in adminUsers" :key="u.id" class="booking-card admin-user-row">
             <div>
@@ -1438,15 +1703,15 @@ const bookingStatusLabel = (statusz) => {
         <form @submit.prevent="submitBooking">
           <div class="booking-form-row">
             <div class="form-group">
-              <label>Érkezés napja</label>
+              <label>Érkezés pontos dátuma</label>
               <input v-model="bookingForm.erkezes_datum" type="date" :min="todayISO" required />
             </div>
             <div class="form-group">
-              <label>Távozás napja</label>
+              <label>Távozás pontos dátuma</label>
               <input v-model="bookingForm.tavozas_datum" type="date" :min="bookingForm.erkezes_datum || todayISO" required />
             </div>
             <div class="form-group">
-              <label>Vendégek száma (1–{{ selectedRoom.ferohely }})</label>
+              <label>Vendégek száma (1–{{ selectedRoom.ferohely }} fő)</label>
               <input
                 v-model.number="bookingForm.vendegek_szama"
                 type="number"
@@ -1458,56 +1723,64 @@ const bookingStatusLabel = (statusz) => {
           </div>
 
           <div class="meal-picker-section">
-            <h4>🍽️ Opcionális napi étkezések kiválasztása</h4>
+            <h4>🍽️ Opcionális étkezések kiválasztása (Reggeli, Ebéd, Vacsora)</h4>
             <p class="auth-helper">
-              Reggeli és vacsora: fix napi menü (max. 5 adag/nap). Ebéd: A vagy B opció választható (A + B együtt max. 5 adag/nap).
+              Válaszd ki napokra bontva a kívánt reggeli, ebéd vagy vacsora adagokat!
             </p>
 
-            <div v-if="loadingBookingMenus" class="loading-box">Napi menük betöltése...</div>
+            <div class="form-group">
+              <label>Étkezési megjegyzés / allergia a konyha részére (opcionális)</label>
+              <input
+                v-model="mealDietaryNote"
+                type="text"
+                maxlength="255"
+                placeholder="pl. Laktózmentes tejjel kérjük, gluténmentes kenyér..."
+              />
+            </div>
 
-            <div v-else class="meal-days-list">
-              <div v-for="day in bookingDailyMenus" :key="day.datum" class="meal-day-box">
-                <div class="meal-day-header">📅 {{ day.datum }}</div>
+            <div class="meal-days-list">
+              <div v-for="datum in bookingStayDates" :key="datum" class="meal-day-box">
+                <div class="meal-day-header">📅 {{ datum }}</div>
 
-                <!-- Fix reggeli -->
-                <div v-if="day.reggeli" class="meal-row">
+                <!-- Reggeli ételek -->
+                <div v-for="etel in mealsByCategory.reggeli" :key="`${datum}-${etel.id}`" class="meal-row">
                   <div class="meal-info">
-                    <span class="meal-pill">Reggeli (Fix)</span>
-                    <strong>{{ day.reggeli.nev }}</strong>
-                    <small>{{ getCategoryTotalForDay(day, 'reggeli') }}/5 adag</small>
+                    <span class="meal-pill">Reggeli</span>
+                    <strong>{{ etel.nev }}</strong>
+                    <small>{{ Number(etel.ar).toLocaleString('hu-HU') }} Ft / adag</small>
                   </div>
                   <div class="stepper">
-                    <button type="button" @click="changeMealQty(day, day.reggeli, -1)" :disabled="getMealQty(day.datum, day.reggeli.id) <= 0">−</button>
-                    <span>{{ getMealQty(day.datum, day.reggeli.id) }}</span>
-                    <button type="button" @click="changeMealQty(day, day.reggeli, 1)" :disabled="getCategoryTotalForDay(day, 'reggeli') >= 5">+</button>
+                    <button type="button" @click="changeMealQty(datum, etel, -1)" :disabled="getMealQty(datum, etel.id) <= 0">−</button>
+                    <span>{{ getMealQty(datum, etel.id) }}</span>
+                    <button type="button" @click="changeMealQty(datum, etel, 1)" :disabled="getMealQty(datum, etel.id) >= 10">+</button>
                   </div>
                 </div>
 
-                <!-- Ebéd A és B opció -->
-                <div v-for="ebed in day.ebed" :key="ebed.id" class="meal-row">
+                <!-- Ebéd ételek -->
+                <div v-for="etel in mealsByCategory.ebed" :key="`${datum}-${etel.id}`" class="meal-row">
                   <div class="meal-info">
-                    <span class="meal-pill meal-pill-lunch">Ebéd ({{ ebed.opcio }} opció)</span>
-                    <strong>{{ ebed.nev }}</strong>
-                    <small>Ebéd összesen: {{ getCategoryTotalForDay(day, 'ebed') }}/5 adag</small>
+                    <span class="meal-pill meal-pill-lunch">Ebéd</span>
+                    <strong>{{ etel.nev }}</strong>
+                    <small>{{ Number(etel.ar).toLocaleString('hu-HU') }} Ft / adag</small>
                   </div>
                   <div class="stepper">
-                    <button type="button" @click="changeMealQty(day, ebed, -1)" :disabled="getMealQty(day.datum, ebed.id) <= 0">−</button>
-                    <span>{{ getMealQty(day.datum, ebed.id) }}</span>
-                    <button type="button" @click="changeMealQty(day, ebed, 1)" :disabled="getCategoryTotalForDay(day, 'ebed') >= 5">+</button>
+                    <button type="button" @click="changeMealQty(datum, etel, -1)" :disabled="getMealQty(datum, etel.id) <= 0">−</button>
+                    <span>{{ getMealQty(datum, etel.id) }}</span>
+                    <button type="button" @click="changeMealQty(datum, etel, 1)" :disabled="getMealQty(datum, etel.id) >= 10">+</button>
                   </div>
                 </div>
 
-                <!-- Fix vacsora -->
-                <div v-if="day.vacsora" class="meal-row">
+                <!-- Vacsora ételek -->
+                <div v-for="etel in mealsByCategory.vacsora" :key="`${datum}-${etel.id}`" class="meal-row">
                   <div class="meal-info">
-                    <span class="meal-pill meal-pill-dinner">Vacsora (Fix)</span>
-                    <strong>{{ day.vacsora.nev }}</strong>
-                    <small>{{ getCategoryTotalForDay(day, 'vacsora') }}/5 adag</small>
+                    <span class="meal-pill meal-pill-dinner">Vacsora</span>
+                    <strong>{{ etel.nev }}</strong>
+                    <small>{{ Number(etel.ar).toLocaleString('hu-HU') }} Ft / adag</small>
                   </div>
                   <div class="stepper">
-                    <button type="button" @click="changeMealQty(day, day.vacsora, -1)" :disabled="getMealQty(day.datum, day.vacsora.id) <= 0">−</button>
-                    <span>{{ getMealQty(day.datum, day.vacsora.id) }}</span>
-                    <button type="button" @click="changeMealQty(day, day.vacsora, 1)" :disabled="getCategoryTotalForDay(day, 'vacsora') >= 5">+</button>
+                    <button type="button" @click="changeMealQty(datum, etel, -1)" :disabled="getMealQty(datum, etel.id) <= 0">−</button>
+                    <span>{{ getMealQty(datum, etel.id) }}</span>
+                    <button type="button" @click="changeMealQty(datum, etel, 1)" :disabled="getMealQty(datum, etel.id) >= 10">+</button>
                   </div>
                 </div>
               </div>
@@ -1548,7 +1821,7 @@ const bookingStatusLabel = (statusz) => {
 
         <!-- Bejelentkezés űrlap -->
         <form v-if="authMode === 'login'" @submit.prevent="handleLogin" class="auth-form">
-          <p class="auth-helper">Jelentkezz be meglévő fiókoddal a foglaláshoz!</p>
+          <p class="auth-helper">Jelentkezz be meglévő fiókoddal (a token az adatbázisban kerül ellenőrzésre)!</p>
           <div class="form-group">
             <label>Email cím</label>
             <input v-model="loginForm.email" type="email" placeholder="pelda@email.hu" required />
@@ -1572,7 +1845,7 @@ const bookingStatusLabel = (statusz) => {
         <!-- Regisztráció űrlap -->
         <form v-else @submit.prevent="handleRegister" class="auth-form">
           <div class="guest-info-banner">
-            ℹ️ <strong>Vendég regisztráció:</strong> Itt kizárólag vendég fiókot tudsz létrehozni. Konyhás vagy takarító jogosultságot az adminisztrátor tud adni.
+            ℹ️ <strong>Vendég regisztráció:</strong> Itt kizárólag vendég fiókot tudsz létrehozni érvényes email címmel. Konyhás vagy takarító jogosultságot az adminisztrátor tud adni.
           </div>
           <div class="form-group">
             <label>Teljes név</label>
@@ -1739,6 +2012,65 @@ const bookingStatusLabel = (statusz) => {
 .pill-pending { background: #fef3c7; color: #92400e; }
 .pill-ready { background: #dbeafe; color: #1e40af; }
 .pill-served { background: #dcfce7; color: #166534; }
+
+.dietary-note-pill {
+  display: inline-block;
+  margin-top: 0.3rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: #fff7ed;
+  color: #9a3412;
+  border: 1px solid #fed7aa;
+  padding: 0.18rem 0.55rem;
+  border-radius: 6px;
+}
+
+.guest-room-signals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.85rem 0;
+  padding: 0.7rem 0.9rem;
+  background: #faf7f2;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.signal-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.admin-room-form {
+  margin-bottom: 1.5rem;
+}
+
+.amenity-checkbox-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.amenity-checkbox-item {
+  display: flex !important;
+  align-items: center;
+  gap: 0.5rem;
+  background: #faf7f2;
+  border: 1px solid var(--border-color);
+  padding: 0.45rem 0.7rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.amenity-checkbox-item input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
 
 .kitchen-orders-list {
   display: flex;

@@ -5,7 +5,6 @@ const Szoba = require('./Szoba')(sequelize);
 const Felszereles = require('./Felszereles')(sequelize);
 const SzobaFelszereles = require('./SzobaFelszereles')(sequelize);
 const Etel = require('./Etel')(sequelize);
-const NapiMenu = require('./NapiMenu')(sequelize);
 const Foglalas = require('./Foglalas')(sequelize);
 const EtkezesiRendeles = require('./EtkezesiRendeles')(sequelize);
 
@@ -47,19 +46,7 @@ Felszereles.belongsToMany(Szoba, {
     as: 'szobak'
 });
 
-// Étel <-> Napi menü (1:N)
-Etel.hasMany(NapiMenu, {
-    foreignKey: 'etel_id',
-    as: 'napiMenuk',
-    onDelete: 'CASCADE'
-});
-NapiMenu.belongsTo(Etel, {
-    foreignKey: 'etel_id',
-    as: 'etel',
-    onDelete: 'CASCADE'
-});
-
-// Foglalás <-> Étkezési rendelés <-> Étel (kapcsolótábla: etkezesi_rendelesek)
+// Foglalás <-> Étkezési rendelés <-> Étel
 Foglalas.hasMany(EtkezesiRendeles, {
     foreignKey: 'foglalas_id',
     as: 'etkezesiRendelesek',
@@ -82,17 +69,16 @@ EtkezesiRendeles.belongsTo(Etel, {
     onDelete: 'CASCADE'
 });
 
-Foglalas.belongsToMany(Etel, {
-    through: { model: EtkezesiRendeles, unique: false },
-    foreignKey: 'foglalas_id',
-    otherKey: 'etel_id',
-    as: 'etelek'
+// Étkezési rendelés <-> Kezelő konyhás (Felhasználó)
+Felhasznalo.hasMany(EtkezesiRendeles, {
+    foreignKey: 'kezelo_konyhas_id',
+    as: 'kezeltRendelesek',
+    onDelete: 'SET NULL'
 });
-Etel.belongsToMany(Foglalas, {
-    through: { model: EtkezesiRendeles, unique: false },
-    foreignKey: 'etel_id',
-    otherKey: 'foglalas_id',
-    as: 'foglalasok'
+EtkezesiRendeles.belongsTo(Felhasznalo, {
+    foreignKey: 'kezelo_konyhas_id',
+    as: 'kezeloKonyhas',
+    onDelete: 'SET NULL'
 });
 
 module.exports = {
@@ -102,7 +88,6 @@ module.exports = {
     Felszereles,
     SzobaFelszereles,
     Etel,
-    NapiMenu,
     Foglalas,
     EtkezesiRendeles
 };

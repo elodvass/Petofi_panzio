@@ -51,15 +51,18 @@ async function getReports({ mettol, meddig } = {}) {
 
     const [users, rooms, bookings] = await Promise.all([
         Felhasznalo.findAll({ attributes: ['id', 'szerepkor'] }),
-        Szoba.findAll({ order: [['szobaszam', 'ASC']] }),
+        Szoba.findAll({
+            attributes: ['id', 'szobaszam', 'allapot', 'ar_per_ej'],
+            order: [['szobaszam', 'ASC']]
+        }),
         Foglalas.findAll({
             where: bookingWhere,
             include: [
-                { model: Szoba, as: 'szoba' },
+                { model: Szoba, as: 'szoba', attributes: ['id', 'szobaszam', 'ar_per_ej'] },
                 {
                     model: EtkezesiRendeles,
                     as: 'etkezesiRendelesek',
-                    include: [{ model: Etel, as: 'etel' }]
+                    include: [{ model: Etel, as: 'etel', attributes: ['id', 'nev', 'kategoria', 'ar'] }]
                 }
             ]
         })
@@ -72,7 +75,13 @@ async function getReports({ mettol, meddig } = {}) {
         }
     }
 
-    const szobakAllapotSzerint = { szabad: 0, foglalt: 0, takaritas_alatt: 0 };
+    const szobakAllapotSzerint = {
+        szabad: 0,
+        foglalt: 0,
+        takaritast_ker: 0,
+        vendeg_elment: 0,
+        takaritas_alatt: 0
+    };
     const szobaStatMap = new Map();
     for (const r of rooms) {
         if (szobakAllapotSzerint[r.allapot] !== undefined) {
@@ -82,7 +91,6 @@ async function getReports({ mettol, meddig } = {}) {
             szoba_id: r.id,
             szobaszam: r.szobaszam,
             allapot: r.allapot,
-            ar_per_ej: r.ar_per_ej,
             aktiv_foglalasok_szama: 0,
             foglalt_ejszakak: 0,
             szoba_bevetel_ft: 0
@@ -91,15 +99,15 @@ async function getReports({ mettol, meddig } = {}) {
 
     const foglalasokStatuszSzerint = { fuggoben: 0, megerositve: 0, lemondva: 0 };
     const etkezesiAllapotok = {
-        keszuloben: { tetelek: 0, adag: 0 },
-        elkeszult: { tetelek: 0, adag: 0 },
-        kiadva: { tetelek: 0, adag: 0 }
+        leadva: 0,
+        keszuloben: 0,
+        elkeszult: 0,
+        kiadva: 0
     };
     const etelStatMap = new Map();
 
     let aktivFoglalasokSzama = 0;
     let osszesFoglaltEjszaka = 0;
-    let osszesVendegEjszaka = 0;
     let szobaBevetelFt = 0;
     let etkezesBevetelFt = 0;
 
@@ -118,7 +126,6 @@ async function getReports({ mettol, meddig } = {}) {
         const bookingRoomRevenue = nights * roomPrice;
 
         osszesFoglaltEjszaka += nights;
-        osszesVendegEjszaka += nights * Number(b.vendegek_szama || 1);
         szobaBevetelFt += bookingRoomRevenue;
 
         const roomStat = szobaStatMap.get(b.szoba_id);
@@ -133,13 +140,12 @@ async function getReports({ mettol, meddig } = {}) {
             if (meddig && meal.datum > String(meddig)) continue;
 
             const adag = Number(meal.adag || 0);
-            const unitPrice = Number(meal.etel?.ar || 0);
+            const unitPrice = Number(meal.egysegar ?? meal.etel?.ar ?? 0);
             const mealRevenue = adag * unitPrice;
             etkezesBevetelFt += mealRevenue;
 
-            if (etkezesiAllapotok[meal.statusz]) {
-                etkezesiAllapotok[meal.statusz].tetelek += 1;
-                etkezesiAllapotok[meal.statusz].adag += adag;
+            if (etkezesiAllapotok[meal.statusz] !== undefined) {
+                etkezesiAllapotok[meal.statusz] += adag;
             }
 
             if (meal.etel) {
@@ -148,14 +154,11 @@ async function getReports({ mettol, meddig } = {}) {
                         etel_id: meal.etel.id,
                         nev: meal.etel.nev,
                         kategoria: meal.etel.kategoria,
-                        opcio: meal.etel.opcio,
-                        rendelesek_szama: 0,
                         osszes_adag: 0,
                         bevetel_ft: 0
                     });
                 }
                 const foodStat = etelStatMap.get(meal.etel.id);
-                foodStat.rendelesek_szama += 1;
                 foodStat.osszes_adag += adag;
                 foodStat.bevetel_ft += mealRevenue;
             }
@@ -180,14 +183,13 @@ async function getReports({ mettol, meddig } = {}) {
             aktiv_foglalasok_szama: aktivFoglalasokSzama,
             foglalasok_statusz_szerint: foglalasokStatuszSzerint,
             osszes_foglalt_ejszaka: osszesFoglaltEjszaka,
-            osszes_vendeg_ejszaka: osszesVendegEjszaka,
             szoba_bevetel_ft: szobaBevetelFt,
             etkezes_bevetel_ft: etkezesBevetelFt,
             osszes_bevetel_ft: szobaBevetelFt + etkezesBevetelFt
         },
         szobak_kihasznaltsaga: [...szobaStatMap.values()],
         nepszeru_etelek: nepszeruEtelek,
-        etkezesi_allapot_osszesito: etkezesiAllapotok
+        etkezesi_adagok_allapot_szerint: etkezesiAllapotok
     };
 }
 

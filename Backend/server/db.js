@@ -28,7 +28,6 @@ const REQUIRED_TABLES = [
     'felszerelesek',
     'szoba_felszerelesek',
     'etelek',
-    'napi_menuk',
     'foglalasok',
     'etkezesi_rendelesek'
 ];

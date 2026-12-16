@@ -1,5 +1,4 @@
 const felhasznaloRepository = require('../repositories/felhasznaloRepository');
-const { verifyAuthToken, toPublicUser } = require('../services/authService');
 
 const SZEREPKOR_MEGNEVEZES = {
     vendeg: 'Vendég (vendeg)',
@@ -8,69 +7,58 @@ const SZEREPKOR_MEGNEVEZES = {
     admin: 'Adminisztrátor (admin)'
 };
 
-async function resolveCaller(req) {
+function extractBearerToken(req) {
     const authHeader = req.headers.authorization;
-    if (authHeader && typeof authHeader === 'string') {
-        const match = authHeader.match(/^Bearer\s+(.+)$/i);
-        if (!match) {
-            const err = new Error('Érvénytelen Authorization fejléc formátum! Használj Bearer tokent.');
-            err.statusCode = 401;
-            throw err;
-        }
-        const decoded = verifyAuthToken(match[1].trim());
-        if (!decoded) {
-            const err = new Error('Érvénytelen vagy lejárt hitelesítési token!');
-            err.statusCode = 401;
-            throw err;
-        }
-        const user = await felhasznaloRepository.findByIdPublic(Number(decoded.id));
-        if (!user) {
-            const err = new Error('A tokenhez tartozó felhasználó már nem létezik!');
-            err.statusCode = 401;
-            throw err;
-        }
-        return toPublicUser(user);
+    if (!authHeader || typeof authHeader !== 'string') {
+        return null;
     }
 
-    const headerUserId = req.headers['x-user-id'];
-    if (headerUserId !== undefined && String(headerUserId).trim() !== '') {
-        const parsedId = Number(headerUserId);
-        if (!Number.isInteger(parsedId) || parsedId <= 0) {
-            const err = new Error('Érvénytelen X-User-Id fejléc érték!');
-            err.statusCode = 401;
-            throw err;
-        }
-        const user = await felhasznaloRepository.findByIdPublic(parsedId);
-        if (!user) {
-            const err = new Error('A megadott felhasználó (X-User-Id) nem található!');
-            err.statusCode = 401;
-            throw err;
-        }
-        return toPublicUser(user);
+    const match = authHeader.match(/^Bearer\s+(\S+)$/i);
+    if (!match) {
+        const err = new Error('Érvénytelen Authorization fejléc formátum! Használat: Authorization: Bearer <token>');
+        err.statusCode = 401;
+        throw err;
     }
 
-    const headerEmail = req.headers['x-user-email'];
-    if (headerEmail !== undefined && String(headerEmail).trim() !== '') {
-        const normalizedEmail = String(headerEmail).trim().toLowerCase();
-        const user = await felhasznaloRepository.findByEmail(normalizedEmail);
-        if (!user) {
-            const err = new Error('A megadott felhasználó (X-User-Email) nem található!');
-            err.statusCode = 401;
-            throw err;
-        }
-        return toPublicUser(user);
+    return match[1].trim();
+}
+
+async function resolveCallerFromDbToken(req) {
+    const token = extractBearerToken(req);
+    if (!token) {
+        return null;
     }
 
-    return null;
+    const user = await felhasznaloRepository.findByToken(token);
+    if (!user) {
+        const err = new Error('Érvénytelen vagy visszavont bejelentkezési token!');
+        err.statusCode = 401;
+        throw err;
+    }
+
+    if (user.token_lejarat && new Date(user.token_lejarat) <= new Date()) {
+        await felhasznaloRepository.clearToken(user.id);
+        const err = new Error('A bejelentkezési token lejárt, kérjük jelentkezz be újra!');
+        err.statusCode = 401;
+        throw err;
+    }
+
+    return {
+        id: user.id,
+        nev: user.nev,
+        email: user.email,
+        szerepkor: user.szerepkor,
+        token
+    };
 }
 
 function authorizeRoles(...allowedRoles) {
     return async (req, res, next) => {
         try {
-            const user = await resolveCaller(req);
+            const user = await resolveCallerFromDbToken(req);
             if (!user) {
                 return res.status(401).json({
-                    message: 'Ehhez a művelethez bejelentkezés szükséges!'
+                    message: 'Ehhez a művelethez bejelentkezés (Authorization: Bearer <token>) szükséges!'
                 });
             }
 
@@ -94,5 +82,6 @@ function authorizeRoles(...allowedRoles) {
 
 module.exports = {
     authorizeRoles,
-    resolveCaller
+    extractBearerToken,
+    resolveCallerFromDbToken
 };

@@ -1,7 +1,9 @@
 const { DataTypes } = require('sequelize');
 
+const ETEL_KATEGORIAK = ['reggeli', 'ebed', 'vacsora'];
+
 module.exports = (sequelize) => {
-    return sequelize.define(
+    const Etel = sequelize.define(
         'Etel',
         {
             id: {
@@ -14,18 +16,10 @@ module.exports = (sequelize) => {
                 allowNull: false
             },
             kategoria: {
-                type: DataTypes.ENUM('reggeli', 'ebed', 'vacsora'),
+                type: DataTypes.ENUM(...ETEL_KATEGORIAK),
                 allowNull: false,
                 validate: {
-                    isIn: [['reggeli', 'ebed', 'vacsora']]
-                }
-            },
-            opcio: {
-                type: DataTypes.ENUM('fix', 'A', 'B'),
-                allowNull: false,
-                defaultValue: 'fix',
-                validate: {
-                    isIn: [['fix', 'A', 'B']]
+                    isIn: [ETEL_KATEGORIAK]
                 }
             },
             leiras: {
@@ -39,17 +33,10 @@ module.exports = (sequelize) => {
         },
         {
             tableName: 'etelek',
-            timestamps: false,
-            validate: {
-                opcioEgyezikKategoriaval() {
-                    if ((this.kategoria === 'reggeli' || this.kategoria === 'vacsora') && this.opcio !== 'fix') {
-                        throw new Error('Reggeli és vacsora esetén az opció csak "fix" lehet.');
-                    }
-                    if (this.kategoria === 'ebed' && !['A', 'B'].includes(this.opcio)) {
-                        throw new Error('Ebéd esetén az opció csak "A" vagy "B" lehet.');
-                    }
-                }
-            }
+            timestamps: false
         }
     );
+
+    Etel.ETEL_KATEGORIAK = ETEL_KATEGORIAK;
+    return Etel;
 };

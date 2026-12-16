@@ -1,21 +1,27 @@
 # Terminológia
 
-### Szerepkörök (Felhasználók)
-* **Vendég (`vendeg`):** Regisztrál, bejelentkezik, dátumra szabad szobát keres, opcionálisan napi menüt választ (reggeli, A/B ebéd, vacsora – kategóriánként max. 5 adag/nap), szobát foglal, illetve megtekinti és lemondhatja saját foglalásait.
-* **Konyhás (`konyhas`):** Kizárólag a konyhai feladatokat kezeli: látja a napi étkezési igényeket, a menünkénti és szobánkénti adagösszesítőt, valamint rögzíti az ételek állapotát (`keszuloben`, `elkeszult`, `kiadva`).
-* **Takarító (`takarito`):** Kizárólag a szobák tisztasági és takarítási állapotát kezeli: látja a szobák állapotát és a napi távozások miatti takarítandó szobákat, valamint rögzíti a takarítás elkezdését (`takaritas_alatt`) és befejezését (`szabad`).
-* **Adminisztrátor (`admin`):** Teljes körű jogosultsággal kezeli a szobákat és felszereléseiket, az étlapot és a napi menüt, a foglalásokat, a felhasználók szerepköreit, rálát a konyhai és takarítási folyamatokra, valamint bevételi és kihasználtsági kimutatásokat kér le.
+### Szerepkörök és Hitelesítés
+* **Vendég (`vendeg`):** Érvényes email címmel regisztrál, bejelentkezik, érkezési/távozási dátumra és vendégszámra szabad szobát keres, opcionálisan reggelit, ebédet vagy vacsorát választ megjegyzéssel, szobát foglal, lemondhatja saját foglalásait, valamint takarítást kérhet (`takaritast_ker`) vagy jelezheti távozását (`vendeg_elment`).
+* **Konyhás (`konyhas`):** Kizárólag a napi konyhai feladatokat kezeli az `etkezesi_rendelesek` táblából: látja a napszakonkénti (`reggeli`, `ebed`, `vacsora`) és szobánkénti adagösszesítőt, az étrendi megjegyzéseket, valamint rögzíti az ételek állapotát (`leadva` → `keszuloben` → `elkeszult` → `kiadva`).
+* **Takarító (`takarito`):** Kizárólag a szobák tisztasági és takarítási állapotát kezeli az 5 logikus szobaállapot mentén (`szabad`, `foglalt`, `takaritast_ker`, `vendeg_elment`, `takaritas_alatt`).
+* **Adminisztrátor (`admin`):** Teljes körű jogosultsággal kezeli a szobákat (a felszereléseket a listából azonosítók – `felszereles_idk` – alapján kiválasztva), az étlapot, a foglalásokat, a felhasználók szerepköreit, rálát a konyhai és takarítási folyamatokra, valamint kimutatásokat kér le.
+* **Adatbázis-alapú Token (`auth_token`, `token_lejarat`):** Bejelentkezéskor és regisztrációkor a szerver kriptográfiai tokent ment a `felhasznalok` táblába lejárati idővel, és minden védett végponton az `Authorization: Bearer <token>` fejlécet az SQLite adatbázis alapján ellenőrzi. Kijelentkezéskor (`POST /api/auth/logout`) a token törlődik az adatbázisból.
 
 ### Szállás és Foglalás
-* **Szoba (Room):** A kiadható szállásegység (szobaszám, férőhely, ár/éjszaka, leírás, állapot, felszerelések).
-* **Felszerelés (Amenity):** A szobákhoz rendelhető kényelmi jellemzők (pl. Wi-Fi, Klíma, Erkély, TV, Minibár, Saját fürdőszoba).
-* **Foglalás (Booking):** Pontos érkezési és távozási dátumra szóló szobafoglalás a vendégek számával és opcionális napi étkezésekkel.
+* **Szoba (Room):** A kiadható szállásegység. A publikus lekérdezés kizárólag a vendég számára szükséges adatokat (`id`, `szobaszam`, `ferohely`, `ar_per_ej`, `leiras`, `felszerelesek`) adja vissza, belső takarítási állapot nélkül.
+* **Felszerelés (Amenity):** A szobákhoz rendelhető kényelmi jellemzők törzslistája (`id`, `nev` – pl. `#1 Wi-Fi`, `#2 Klíma`, `#4 Erkély`). Szoba felvételekor és szerkesztésekor az admin az `id`-kat küldi be (`felszereles_idk: [1, 2, 4]`), amelyek a `szoba_felszerelesek` kapcsolótáblába kerülnek.
+* **Foglalás (Booking):** Pontos érkezési és távozási dátumra, valamint a vendégek számára (`vendegek_szama`) szóló szobafoglalás opcionális étkezésekkel.
 
-### Étterem és Ellátás
-* **Étlap és Napi menü (Menu):** Naponta 1 fix reggeli, 2 választható ebéd opció (`A` / `B`) és 1 fix vacsora.
-* **Étkezési rendelés (Meal Order):** A szobafoglalás egyes napjaihoz kiválasztott ételek és adagszámok (kategóriánként és naponta legfeljebb 5 adag).
+### Étterem és Napi Konyha
+* **Étlap (`etelek`):** Egyszerűsített ételkínálat három kategóriában: `reggeli`, `ebed`, `vacsora` (külön menürendszer és A/B opciók nélkül).
+* **Étkezési rendelés (`etkezesi_rendelesek`):** Gazdagított operatív konyhai tábla, amely a foglaláshoz (`foglalas_id`) és ételhez (`etel_id`) rendelve tárolja a dátumot (`datum`), napszakot (`napszak`), adagszámot (`adag`), egységárat (`egysegar`), étrendi megjegyzést (`megjegyzes`), konyhai státuszt (`statusz`), a rendelést kezelő konyhást (`kezelo_konyhas_id`) és a kiadás pontos idejét (`kiadva_ido`).
 
 ### Állapotok (Státuszok)
-* **Szoba állapota:** `szabad` (Szabad), `foglalt` (Foglalt), `takaritas_alatt` (Takarítás alatt).
+* **Szoba 5 logikus állapota:**
+  1. `szabad` – Tiszta, azonnal kiadható szoba
+  2. `foglalt` – Jelenleg vendég lakik benne (nem kért takarítást)
+  3. `takaritast_ker` – Lakott szoba, amelyhez a vendég napi takarítást kért
+  4. `vendeg_elment` – A vendég kijelentkezett, végtakarításra vár
+  5. `takaritas_alatt` – A takarító megkezdte a szoba takarítását
 * **Foglalás státusza:** `fuggoben` (Függőben), `megerositve` (Megerősítve), `lemondva` (Lemondva).
-* **Étel státusza:** `keszuloben` (Készülőben), `elkeszult` (Elkészült), `kiadva` (Kiadva).
+* **Étkezési rendelés státusza:** `leadva` (Leadva), `keszuloben` (Készülőben), `elkeszult` (Elkészült), `kiadva` (Kiadva).

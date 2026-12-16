@@ -2,7 +2,8 @@ const { Felszereles } = require('../models');
 
 async function findAllOrdered() {
     return Felszereles.findAll({
-        order: [['nev', 'ASC']]
+        attributes: ['id', 'nev'],
+        order: [['id', 'ASC']]
     });
 }
 

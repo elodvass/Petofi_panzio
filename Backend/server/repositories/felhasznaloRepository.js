@@ -1,6 +1,6 @@
 const { Felhasznalo } = require('../models');
 
-const PUBLIC_ATTRIBUTES = ['id', 'nev', 'email', 'szerepkor', 'letrehozva'];
+const PUBLIC_ATTRIBUTES = ['id', 'nev', 'email', 'szerepkor'];
 
 async function findAllPublic() {
     return Felhasznalo.findAll({
@@ -32,12 +32,43 @@ async function findIdByEmail(email) {
     });
 }
 
-async function createUser({ nev, email, jelszo, szerepkor = 'vendeg' }) {
+async function findByToken(token) {
+    if (!token) return null;
+    return Felhasznalo.findOne({
+        where: { auth_token: token }
+    });
+}
+
+async function saveToken(id, token, tokenLejarat) {
+    const user = await Felhasznalo.findByPk(id);
+    if (!user) return null;
+
+    await user.update({
+        auth_token: token,
+        token_lejarat: tokenLejarat
+    });
+    return user;
+}
+
+async function clearToken(id) {
+    const user = await Felhasznalo.findByPk(id);
+    if (!user) return false;
+
+    await user.update({
+        auth_token: null,
+        token_lejarat: null
+    });
+    return true;
+}
+
+async function createUser({ nev, email, jelszo, szerepkor = 'vendeg', auth_token = null, token_lejarat = null }) {
     return Felhasznalo.create({
         nev,
         email,
         jelszo,
-        szerepkor
+        szerepkor,
+        auth_token,
+        token_lejarat
     });
 }
 
@@ -62,6 +93,9 @@ module.exports = {
     findByIdPublic,
     findByEmail,
     findIdByEmail,
+    findByToken,
+    saveToken,
+    clearToken,
     createUser,
     updateRole,
     deleteById

@@ -7,7 +7,7 @@ const {
     Etel
 } = require('../models');
 
-function buildIncludes({ szoba_id, kategoria, includeCancelled = false } = {}) {
+function buildIncludes({ szoba_id, includeCancelled = false } = {}) {
     const foglalasWhere = {};
     if (!includeCancelled) {
         foglalasWhere.statusz = { [Op.ne]: 'lemondva' };
@@ -16,43 +16,43 @@ function buildIncludes({ szoba_id, kategoria, includeCancelled = false } = {}) {
         foglalasWhere.szoba_id = szoba_id;
     }
 
-    const etelWhere = {};
-    if (kategoria !== undefined) {
-        etelWhere.kategoria = kategoria;
-    }
-
     return [
         {
             model: Etel,
             as: 'etel',
             required: true,
-            ...(Object.keys(etelWhere).length > 0 ? { where: etelWhere } : {})
+            attributes: ['id', 'nev', 'kategoria']
         },
         {
             model: Foglalas,
             as: 'foglalas',
             required: true,
+            attributes: ['id', 'szoba_id', 'statusz'],
             ...(Object.keys(foglalasWhere).length > 0 ? { where: foglalasWhere } : {}),
             include: [
                 {
                     model: Szoba,
                     as: 'szoba',
-                    attributes: ['id', 'szobaszam', 'ferohely', 'allapot']
-                },
-                {
-                    model: Felhasznalo,
-                    as: 'felhasznalo',
-                    attributes: ['id', 'nev', 'email']
+                    attributes: ['id', 'szobaszam']
                 }
             ]
+        },
+        {
+            model: Felhasznalo,
+            as: 'kezeloKonyhas',
+            required: false,
+            attributes: ['id', 'nev']
         }
     ];
 }
 
-async function findAllDetailed({ datum, statusz, szoba_id, kategoria, includeCancelled = false } = {}) {
+async function findAllDetailed({ datum, napszak, statusz, szoba_id, includeCancelled = false } = {}) {
     const where = {};
     if (datum !== undefined) {
         where.datum = datum;
+    }
+    if (napszak !== undefined) {
+        where.napszak = napszak;
     }
     if (statusz !== undefined) {
         where.statusz = statusz;
@@ -60,7 +60,7 @@ async function findAllDetailed({ datum, statusz, szoba_id, kategoria, includeCan
 
     return EtkezesiRendeles.findAll({
         where,
-        include: buildIncludes({ szoba_id, kategoria, includeCancelled }),
+        include: buildIncludes({ szoba_id, includeCancelled }),
         order: [
             ['datum', 'ASC'],
             ['id', 'ASC']
@@ -74,11 +74,17 @@ async function findByIdDetailed(id) {
     });
 }
 
-async function updateStatus(id, statusz) {
+async function updateStatus(id, { statusz, kezelo_konyhas_id }) {
     const row = await EtkezesiRendeles.findByPk(id);
     if (!row) return null;
 
-    await row.update({ statusz });
+    const updatePayload = {
+        statusz,
+        kezelo_konyhas_id: kezelo_konyhas_id || row.kezelo_konyhas_id,
+        kiadva_ido: statusz === 'kiadva' ? new Date() : null
+    };
+
+    await row.update(updatePayload);
     return findByIdDetailed(id);
 }
 

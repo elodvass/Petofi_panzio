@@ -10,8 +10,6 @@ router.use(authorizeRoles('takarito', 'admin'));
 
 router.get('/szobak', takaritasController.getRoomsOverview);
 router.get('/takaritando', takaritasController.getNeedsCleaning);
-router.patch('/szobak/:id/kezdes', takaritasController.startCleaning);
-router.patch('/szobak/:id/kesz', takaritasController.finishCleaning);
-router.patch('/szobak/:id/allapot', validateSzobaAllapot, takaritasController.updateRoomStatus);
+router.put('/szobak/:id/allapot', validateSzobaAllapot, takaritasController.updateRoomStatus);
 
 module.exports = router;

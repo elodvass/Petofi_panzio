@@ -1,6 +1,7 @@
 const express = require('express');
 const felhasznaloController = require('../controllers/felhasznaloController');
 const { authorizeRoles } = require('../middlewares/authorizeRoles');
+const { validateSzerepkor } = require('../middlewares/validateFelhasznalo');
 
 const router = express.Router();
 
@@ -9,7 +10,7 @@ router.use(authorizeRoles('admin'));
 
 router.get('/', felhasznaloController.getAll);
 router.get('/:id', felhasznaloController.getById);
-router.patch('/:id/szerepkor', felhasznaloController.updateRole);
+router.put('/:id/szerepkor', validateSzerepkor, felhasznaloController.updateRole);
 router.delete('/:id', felhasznaloController.remove);
 
 module.exports = router;
